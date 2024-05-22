@@ -1,0 +1,27 @@
+[build-system]
+requires = [
+    "setuptools>=42",
+    "setuptools_scm[toml]>=3.4.3",
+    "wheel",
+]
+build-backend = "setuptools.build_meta"
+
+
+[project]
+name = "strike"
+version = "0.0.1"
+authors = [
+  { name="Leo Tsukada", email="leo.tsukada@ligo.org" },
+]
+description = "A module to use statistical evaluation for GW triggers"
+readme = "README.md"
+requires-python = ">=3.9"
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)",
+    "Operating System :: OS Independent",
+]
+
+[project.urls]
+Homepage = "https://git.ligo.org/greg/strike"
+Issues = "https://git.ligo.org/greg/strike/issues"
