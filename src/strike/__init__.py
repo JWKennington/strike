@@ -1,5 +1,5 @@
+import os
+
 paths = {
-	"datarootdir": "${prefix}/share".replace("${prefix}", "/usr"),
-	"prefix": "/usr"
+	"pkgdatadir": os.path.join(os.path.dirname(__file__), 'share')
 }
-paths["pkgdatadir"] = paths["datarootdir"] + "/strike"
