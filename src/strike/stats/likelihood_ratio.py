@@ -50,18 +50,18 @@ from ligo.lw import param as ligolw_param
 from ligo.lw import utils as ligolw_utils
 from ligo import segments
 
-from greg.utilities.initializer import initializer
+from strike.utilities.initializer import initializer
 
-from gstlal.stats import horizonhistory
-from gstlal.stats import inspiral_extrinsics
-from gstlal.stats import inspiral_intrinsics
-from gstlal.stats import trigger_rate
+from strike.stats import horizonhistory
+from strike.stats import inspiral_extrinsics
+from strike.stats import inspiral_intrinsics
+from strike.stats import trigger_rate
 
 # FIXME:  caution, this information might get organized differently later.
 # for now we just need to figure out where the gstlal-inspiral directory in
 # share/ is.  don't write anything that assumes that this module will
 # continue to define any of these symbols
-from gstlal import paths as gstlal_config_paths
+from strike import paths as strike_config_paths
 
 import lal
 from lal import rate
@@ -867,7 +867,7 @@ class P_of_ifos_given_tref(PFactor):
             )
         ] = inspiral_extrinsics.p_of_instruments_given_horizons.from_hdf5(
             os.path.join(
-                gstlal_config_paths["pkgdatadir"],
+                strike_config_paths["pkgdatadir"],
                 "H1K1L1V1_p_of_instruments_given_H_d.h5",
             )
         )
@@ -879,7 +879,7 @@ class P_of_ifos_given_tref(PFactor):
             )
         ] = inspiral_extrinsics.p_of_instruments_given_horizons.from_hdf5(
             os.path.join(
-                gstlal_config_paths["pkgdatadir"],
+                strike_config_paths["pkgdatadir"],
                 "H1L1V1_p_of_instruments_given_H_d.h5",
             )
         )
@@ -891,7 +891,7 @@ class P_of_ifos_given_tref(PFactor):
             )
         ] = inspiral_extrinsics.p_of_instruments_given_horizons.from_hdf5(
             os.path.join(
-                gstlal_config_paths["pkgdatadir"],
+                strike_config_paths["pkgdatadir"],
                 "H1K1V1_p_of_instruments_given_H_d.h5",
             )
         )
@@ -903,7 +903,7 @@ class P_of_ifos_given_tref(PFactor):
             )
         ] = inspiral_extrinsics.p_of_instruments_given_horizons.from_hdf5(
             os.path.join(
-                gstlal_config_paths["pkgdatadir"],
+                strike_config_paths["pkgdatadir"],
                 "H1K1L1_p_of_instruments_given_H_d.h5",
             )
         )
@@ -915,7 +915,7 @@ class P_of_ifos_given_tref(PFactor):
             )
         ] = inspiral_extrinsics.p_of_instruments_given_horizons.from_hdf5(
             os.path.join(
-                gstlal_config_paths["pkgdatadir"],
+                strike_config_paths["pkgdatadir"],
                 "K1L1V1_p_of_instruments_given_H_d.h5",
             )
         )
@@ -926,7 +926,7 @@ class P_of_ifos_given_tref(PFactor):
             )
         ] = inspiral_extrinsics.p_of_instruments_given_horizons.from_hdf5(
             os.path.join(
-                gstlal_config_paths["pkgdatadir"], "H1L1_p_of_instruments_given_H_d.h5"
+                strike_config_paths["pkgdatadir"], "H1L1_p_of_instruments_given_H_d.h5"
             )
         )
         self.p_of_ifos[
@@ -936,7 +936,7 @@ class P_of_ifos_given_tref(PFactor):
             )
         ] = inspiral_extrinsics.p_of_instruments_given_horizons.from_hdf5(
             os.path.join(
-                gstlal_config_paths["pkgdatadir"], "H1V1_p_of_instruments_given_H_d.h5"
+                strike_config_paths["pkgdatadir"], "H1V1_p_of_instruments_given_H_d.h5"
             )
         )
         self.p_of_ifos[
@@ -946,7 +946,7 @@ class P_of_ifos_given_tref(PFactor):
             )
         ] = inspiral_extrinsics.p_of_instruments_given_horizons.from_hdf5(
             os.path.join(
-                gstlal_config_paths["pkgdatadir"], "L1V1_p_of_instruments_given_H_d.h5"
+                strike_config_paths["pkgdatadir"], "L1V1_p_of_instruments_given_H_d.h5"
             )
         )
         self.p_of_ifos[
@@ -956,7 +956,7 @@ class P_of_ifos_given_tref(PFactor):
             )
         ] = inspiral_extrinsics.p_of_instruments_given_horizons.from_hdf5(
             os.path.join(
-                gstlal_config_paths["pkgdatadir"], "H1K1_p_of_instruments_given_H_d.h5"
+                strike_config_paths["pkgdatadir"], "H1K1_p_of_instruments_given_H_d.h5"
             )
         )
         self.p_of_ifos[
@@ -966,7 +966,7 @@ class P_of_ifos_given_tref(PFactor):
             )
         ] = inspiral_extrinsics.p_of_instruments_given_horizons.from_hdf5(
             os.path.join(
-                gstlal_config_paths["pkgdatadir"], "K1L1_p_of_instruments_given_H_d.h5"
+                strike_config_paths["pkgdatadir"], "K1L1_p_of_instruments_given_H_d.h5"
             )
         )
         self.p_of_ifos[
@@ -976,7 +976,7 @@ class P_of_ifos_given_tref(PFactor):
             )
         ] = inspiral_extrinsics.p_of_instruments_given_horizons.from_hdf5(
             os.path.join(
-                gstlal_config_paths["pkgdatadir"], "K1V1_p_of_instruments_given_H_d.h5"
+                strike_config_paths["pkgdatadir"], "K1V1_p_of_instruments_given_H_d.h5"
             )
         )
 
@@ -1119,7 +1119,7 @@ class P_of_dt_dphi_given_tref_Template(PFactor):
                 )
             else:
                 filename = os.path.join(
-                    gstlal_config_paths["pkgdatadir"], "inspiral_dtdphi_pdf.h5"
+                    strike_config_paths["pkgdatadir"], "inspiral_dtdphi_pdf.h5"
                 )
                 self.time_phase_snr = inspiral_extrinsics.TimePhaseSNR.from_hdf5(
                     filename, instruments=self.instruments
@@ -1138,8 +1138,8 @@ class P_of_dt_dphi_given_tref_Template(PFactor):
         verbose=False,
         **kwargs,
     ):
-        from greg.plots import stats as plotstats
-        from gstlal import datafind
+        from strike.plots import stats as plotstats
+        from strike import utilities as strikeutils
 
         assert (
             "horizons" in kwargs
@@ -1167,8 +1167,8 @@ class P_of_dt_dphi_given_tref_Template(PFactor):
             fig = plotstats.plot_dtdphi(
                 self, ifo1, ifo2, snrs, horizons, event_dt=dt_ref, event_dphi=dphi_ref
             )
-            filename = "GSTLAL_INSPIRAL_PLOT_DTDPHI"
-            plotname = datafind.T050017_filename(
+            filename = "PLOT_DTDPHI"
+            plotname = strikeutils.T050017_filename(
                 ifo_pair, filename, seg, output_format, path=savedir
             )
             figs_dict[plotname] = fig
@@ -1587,8 +1587,6 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
     def finish(self, zerolag=False):
         #
         # add a prior in the SNR-chisq histogram. This won't be run more than once.
-        # NOTE : adding prior here breaks LR consistency test using GstLAL's
-        # diststat file
         #
         self.add_snr_chisq_noise_prior(number_of_events=1)
 
@@ -1691,8 +1689,8 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
         verbose=False,
         **kwargs,
     ):
-        from greg.plots import stats as plotstats
-        from gstlal import datafind
+        from strike.plots import stats as plotstats
+        from strike import utilities as strikeutils
 
         figs_dict = {}
         for snr_chi_type in ("background_pdf", "injection_pdf", "LR"):
@@ -1717,8 +1715,8 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
                         combochisq=combochisq,
                         sngls=None,
                     )
-                    filename = f"GSTLAL_INSPIRAL_PLOT_SNR{chi_type.upper()}2_{snr_chi_type.upper()}"  # noqa: E501
-                    plotname = datafind.T050017_filename(
+                    filename = f"PLOT_SNR{chi_type.upper()}2_{snr_chi_type.upper()}"  # noqa: E501
+                    plotname = strikeutils.T050017_filename(
                         instrument, filename, seg, output_format, path=savedir
                     )
                     figs_dict[plotname] = fig
@@ -2645,13 +2643,13 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
 
     @classmethod
     def fake(cls, instruments):
-        from gstlal.stats import horizonhistory
-        from gstlal.stats import trigger_rate
+        from strike.stats import horizonhistory
+        from strike.stats import trigger_rate
 
         template_ids_fake = tuple(template_id for template_id in range(1, 100))
         horizon_factors_fake = {template_id: 1 for template_id in template_ids_fake}
         instruments_fake = frozenset(tuple(instruments))
-        dtdphi_file = gstlal_config_paths["pkgdatadir"] + "/" + "inspiral_dtdphi_pdf.h5"
+        dtdphi_file = strike_config_paths["pkgdatadir"] + "/" + "inspiral_dtdphi_pdf.h5"
         delta_t_fake = 0.005
 
         segments_fake = (100000000, 100001000)
