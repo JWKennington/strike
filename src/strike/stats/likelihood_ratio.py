@@ -710,7 +710,10 @@ class P_of_tref_given_Template(PFactor):
             # ligolw can do this?
             horizon_factors = horizon_factors.replace("\\", "").replace('\\"', '"')
             horizon_factors = json.loads(horizon_factors)
-            self.horizon_factors = {instrument: {int(k): v for k, v in horizon_dict.items()} for instrument, horizon_dict in horizon_factors.items()}
+            self.horizon_factors = {
+                instrument: {int(k): v for k, v in horizon_dict.items()}
+                for instrument, horizon_dict in horizon_factors.items()
+            }
             for instrument, horizon_dict in self.horizon_factors.items():
                 assert set(self.template_ids) == set(horizon_dict)
 
@@ -2649,7 +2652,10 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
 
         template_ids_fake = tuple(template_id for template_id in range(1, 100))
         instruments_fake = frozenset(tuple(instruments))
-        horizon_factors_fake = {instrument : {template_id: 1 for template_id in template_ids_fake} for instrument in instruments_fake}
+        horizon_factors_fake = {
+            instrument: {template_id: 1 for template_id in template_ids_fake}
+            for instrument in instruments_fake
+        }
         dtdphi_file = strike_config_paths["pkgdatadir"] + "/" + "inspiral_dtdphi_pdf.h5"
         delta_t_fake = 0.005
 
