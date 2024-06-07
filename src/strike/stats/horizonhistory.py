@@ -124,7 +124,7 @@ class NearestLeafTree(object):
         """
         if isinstance(x, slice):
             # replace all entries in the requested range of
-            # co-ordiantes with two entries, each with the
+            # coordinates with two entries, each with the
             # given value, one at the start of the range and
             # one at the end of the range.  thus, after this
             # all queries within that range will return this
@@ -149,7 +149,7 @@ class NearestLeafTree(object):
                 else ((x.start, val),)
             )
         else:
-            # replace all entries having the same co-ordinate
+            # replace all entries having the same coordinate
             # with this one
             lo = bisect.bisect_left(self.tree, (x, NegInf))
             hi = bisect.bisect_right(self.tree, (x, PosInf))
@@ -296,7 +296,7 @@ class NearestLeafTree(object):
         """
         Given the function f(x) = self[x], compute
 
-        \int_{lo}^{hi} w(f(x)) dx
+        \int_{lo}^{hi} w(f(x)) dx # noqa: W605
 
         The arguments are the lo and hi bounds and the functional
         w(f).  The default functional is w(f) = f.
@@ -362,9 +362,9 @@ class NearestLeafTree(object):
         """
         Given the function f(x) = self[x], compute
 
-        \int_{lo}^{hi} w(f(x)) f(x) dx
+        \int_{lo}^{hi} w(f(x)) f(x) dx # noqa: W605
         ------------------------------
-           \int_{lo}^{hi} w(f(x)) dx
+           \int_{lo}^{hi} w(f(x)) dx # noqa: W605
 
         where w(y) is a weighting function.  The default weight
         function is w(y) = 1.
@@ -405,9 +405,7 @@ class NearestLeafTree(object):
     @classmethod
     def from_xml(cls, xml, name):
         return cls(
-            map(
-                tuple, ligolw_array.get_array(xml, f"{name}:nearestleaftree").array[:]
-            )
+            map(tuple, ligolw_array.get_array(xml, f"{name}:nearestleaftree").array[:])
         )
 
     def to_xml(self, name):
@@ -503,7 +501,7 @@ class HorizonHistories(dict):
         """
         Given the function f(x) = self.getdict(x), compute
 
-        \int_{lo}^{hi} w(f(x)) dx
+        \int_{lo}^{hi} w(f(x)) dx # noqa: W605
 
         The arguments are the lo and hi bounds and the functional
         w(f).  The default functional is w(f) = max(f.values()).
@@ -632,12 +630,6 @@ class HorizonHistories(dict):
                 items[j] = items[i]
                 j += 1
             del items[j:]
-            if verbose:
-                print(
-                    '"%s":  %s horizon history reduced to %.3g%% of original size'
-                    % (filename, instrument, 100.0 * j / (i + 1.0)),
-                    file=sys.stderr,
-                )
 
             # replace
             self[instrument] = type(horizon_history)(items)

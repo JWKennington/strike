@@ -66,10 +66,10 @@ class ratebin(segments.segment):
     Negative counts are allowed, and in particular the subtraction
     operation can yield a ratebin with a negative count if the density
     in the ratebin being subtracted is sufficiently high.  If this is a
-    concern, it is left as an excercise for the calling code to check
+    concern, it is left as an exercise for the calling code to check
     for this condition.
 
-    Some behaviour has been selected to accomodate the specific needs
+    Some behaviour has been selected to accommodate the specific needs
     of the intended application, and might not be sensible for general
     use outside of that application.  For example, if the count is None
     then the density reported is 0, not None.
@@ -94,11 +94,11 @@ class ratebin(segments.segment):
     5@[0,10)
     >>> x.density
     0.5
-    >>> # intialize from a sequence without count
+    >>> # initialize from a sequence without count
     >>> y = ratebin((5, 15))
     >>> y
     None@[5,15)
-    >>> # intialize from a sequence with count
+    >>> # initialize from a sequence with count
     >>> y = ratebin((5, 15), count = 2.5)
     >>> y.density
     0.25
@@ -159,7 +159,7 @@ class ratebin(segments.segment):
 
     def __init__(self, arg0=None, arg1=None, count=None):
         # parent class' .__init__() is a no-op, so don't bother
-        # chaining to it.  need to accomodate 0, 1, or 2 optional
+        # chaining to it.  need to accommodate 0, 1, or 2 optional
         # arguments before the optional count keyword
         if isinstance(arg0, self.__class__) and count is None:
             self._count = arg0._count
@@ -231,7 +231,7 @@ class ratebinlist(segments.segmentlist):
     arithmetic operations implement the segment-and-count arithmetic
     operations defined by the ratebin type.
 
-    This implemention has only been optimized for performance for the
+    This implementation has only been optimized for performance for the
     specific use cases for which it has been designed.  It will likely
     be found to have unacceptable performance if used as a
     general-purpose segmentlist implementation.

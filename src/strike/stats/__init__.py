@@ -1,38 +1,9 @@
 # Copyright (C) 2011--2014  Kipp Cannon, Chad Hanna, Drew Keppel
 # Copyright (C) 2013  Jacob Peoples
-#
-# This program is free software; you can redistribute it and/or modify it
-# under the terms of the GNU General Public License as published by the
-# Free Software Foundation; either version 2 of the License, or (at your
-# option) any later version.
-#
-# This program is distributed in the hope that it will be useful, but
-# WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General
-# Public License for more details.
-#
-# You should have received a copy of the GNU General Public License along
-# with this program; if not, write to the Free Software Foundation, Inc.,
-# 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 ## @file
 # The python module to implement false alarm probability and false alarm rate
 #
-# ### Review Status
-#
-# STATUS: reviewed with actions
-#
-# | Names                                                                                 | Hash                                        | Date       | Diff to Head of Master      |
-# | -------------------------------------------                                           | ------------------------------------------- | ---------- | --------------------------- |
-# | Hanna, Cannon, Meacher, Creighton J, Robinet, Sathyaprakash, Messick, Dent, Blackburn | 7fb5f008afa337a33a72e182d455fdd74aa7aa7a | 2014-11-05 |<a href="@gstlal_inspiral_cgit_diff/python/far.py?id=HEAD&id2=7fb5f008afa337a33a72e182d455fdd74aa7aa7a">far.py</a> |
-# | Hanna, Cannon, Meacher, Creighton J, Sathyaprakash,                                   | 72875f5cb241e8d297cd9b3f9fe309a6cfe3f716 | 2015-11-06 |<a href="@gstlal_inspiral_cgit_diff/python/far.py?id=HEAD&id2=72875f5cb241e8d297cd9b3f9fe309a6cfe3f716">far.py</a> |
-#
-# #### Action items
-#
-
-# - Address the fixed SNR PDF using median PSD which could be pre-computed and stored on disk. (Store database of SNR pdfs for a variety of horizon)
-# - The binning parameters are hard-coded too; Could it be a problem?
-# - Chisquare binning hasn't been tuned to be a good representation of the PDFs; could be improved in future
 
 ## @package far
 
@@ -244,7 +215,7 @@ def poisson_ln_p_0(l):
 def fap_after_trials(p, m):
     """
     Given the probability, p, that an event occurs, compute the
-    probability of at least one such event occuring after m independent
+    probability of at least one such event occurring after m independent
     trials.
 
     The return value is 1 - (1 - p)^m computed avoiding round-off
@@ -295,7 +266,7 @@ def fap_after_trials(p, m):
     # successive powers of p and eventually the higher-order terms will
     # dominate.  we assume that this does not happen until the power of
     # p is sufficiently high that the entire term (polynomial in m and
-    # all) is negligable and the series has been terminated.
+    # all) is negligible and the series has been terminated.
     #
     # if m is not << 1, then returning to the full expansion, starting
     # at 0, the nth term in the series is
@@ -329,7 +300,7 @@ def fap_after_trials(p, m):
     #             = -m p * (1 + p / 2 + p^2 / 3 + ...)
     #
     # math libraries (including Python's) generally provide log1p(),
-    # which evalutes log(1 + p) accurately for small p.  we rely on
+    # which evaluates log(1 + p) accurately for small p.  we rely on
     # this function to provide results valid both in the small-p and
     # not small-p regimes.
     #
@@ -399,7 +370,7 @@ def fap_after_trials(p, m):
 
 def trials_from_faps(p0, p1):
     """
-    Given the probabiity, p0, of an event occuring, and the
+    Given the probabiity, p0, of an event occurring, and the
     probability, p1, of at least one such event being observed after
     some number of independent trials, solve for and return the number
     of trials, m, that relates the two probabilities.  The three

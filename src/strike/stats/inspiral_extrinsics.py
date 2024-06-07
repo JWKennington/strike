@@ -75,18 +75,18 @@ The probabilities are factored in the following way:
 
 .. math::
 
-	P(\vec{\rho}, \vec{t}, \vec{\phi}, \vec{O} | \vec{D_H}, s)
-	=
-	\underbrace{P(\vec{\rho}, \vec{t}, \vec{\phi} | \vec{O}, \vec{D_H}, s)}_{\mathrm{1:\,TimePhaseSNR()}}
-	\times
-	\underbrace{P(\vec{O} | \vec{D_H}, s)}_{\mathrm{2:\,p\_of\_instruments\_given\_horizons()}}
+    P(\vec{\rho}, \vec{t}, \vec{\phi}, \vec{O} | \vec{D_H}, s)
+    =
+    \underbrace{P(\vec{\rho}, \vec{t}, \vec{\phi} | \vec{O}, \vec{D_H}, s)}_{\mathrm{1:\,TimePhaseSNR()}}
+    \times
+    \underbrace{P(\vec{O} | \vec{D_H}, s)}_{\mathrm{2:\,p\_of\_instruments\_given\_horizons()}}
 
 where:
 
 * :math:`\vec{\rho}` denotes the vector of SNRs with one component from each detector
 * :math:`\vec{t}`     denotes the vector of end time with one component from each detector
 * :math:`\vec{\phi}`  denotes the vector of measured phases with one component from each detector
-* :math:`\vec{O}`     denotes the vector of observing IFOs with one component from each detector.  Strictly speaking this is just a label that desribes what detectors the components of the other vectors correspond to
+* :math:`\vec{O}`     denotes the vector of observing IFOs with one component from each detector.  Strictly speaking this is just a label that describes what detectors the components of the other vectors correspond to
 * :math:`\vec{D_H}`   denotes the vector of horizon distances with one component from each detector
 * :math:`s`            denotes the signal hypothesis
 
@@ -98,133 +98,6 @@ See the following for details:
 
 and :any:`gstlal_inspiral_plot_extrinsic_params` for some visualizations of
 these PDFs.
-
-
-Sanity Checks
--------------
-
-The code here is new for O3.  We compared the result to the O2 code on 100,000
-seconds of data searching for binary neutron stars in H and L.  The injection
-set was identical.  Although an improvement for an HL search was not expected,
-in fact it appears that the reimplementation is a bit more sensitive.
-
-.. |O2_O3_O2_LR_range| image:: ../images/O2_O3_O2_LR_range.png
-   :width: 400px
-
-.. |O2_O3_O3_LR_range| image:: ../images/O2_O3_O3_LR_range.png
-   :width: 400px
-
-.. |O2_O3_O2_cnt_vs_LR| image:: ../images/O2_O3_O2_cnt_vs_LR.png
-   :width: 400px
-
-.. |O2_O3_O3_cnt_vs_LR| image:: ../images/O2_O3_O3_cnt_vs_LR.png
-   :width: 400px
-
-.. |O2_O3_LR_double_vs_triple| image:: ../images/O2_O3_LR_double_vs_triple.png
-   :width: 400px
-
-.. |O2_O3_HVtest| image:: ../images/HVtest.png
-   :width: 400px
-
-.. |O2_O3_LR_ROC| image:: ../images/O2_O3_LR_ROC.png
-   :width: 400px
-
-+-------------------+-------------------------+-------------------------+
-|                   | O2 Code                 | O3 Code                 |
-+===================+=========================+=========================+
-| **Found/Missed**  | 939 / 2270              | 951 / 2258              |
-+-------------------+-------------------------+-------------------------+
-| **Range**         | |O2_O3_O2_LR_range|     | |O2_O3_O3_LR_range|     |
-+-------------------+-------------------------+-------------------------+
-| **Count vs LR**   | |O2_O3_O2_cnt_vs_LR|    | |O2_O3_O3_cnt_vs_LR|    |
-+-------------------+-------------------------+-------------------------+
-
-Double vs triple found injections
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-In this check we ran two analyses:
-
-- An HL only analysis
-- An HLV analysis
-
-Both were over the same time period.  A common set of found injections was
-identified and the false alarm probability (FAP) was computed for the doubles
-and triples. *Ideally* false alarm probabilities for all doubles would be
-higher than all triples, but this is not a requirement since noise and
-especially glitches can cause a triple to be ranked below a double.  The plot
-below shows that at least the trend is correct.  NOTE we are not currently
-computing doubles and triples and picking the best.
-
-|O2_O3_LR_double_vs_triple|
-
-Check of PDFs
-^^^^^^^^^^^^^
-
-We tested the procedure for evaluating the probabilility using the procedure described below (orange) against a monte carlo (blue).  The details are in this script
-
-https://git.ligo.org/lscsoft/gstlal/blob/master/gstlal-inspiral/tests/dtdphitest.py
-
-You can modify this source code to implement different checks.  The one
-implemented is to plot the marginal distributions of time delay and phase delay
-between Hanford and Virgo under the condition that the measured effective
-distance is the same.  NOTE this test assumes the same covariance matrix for
-noise as the code below in order to test the procedure, but it doesn't prove
-that the assumption is optimal.
-
-|O2_O3_HVtest|
-
-ROC Curves for HL Analysis with the O2 and O3 code
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-Using the code here
-
-- https://git.ligo.org/lscsoft/gstlal/raw/master/gstlal-inspiral/tests/lv_stat_test
-
-we generated ROC curves for discriminiting a synthetic signal and noise model
-in H and L.  Three traces are shown.  First, the the SNR only terms in the
-likelihood ratio, which was the situation in O1 Code (red).  Second, the O2
-code with the previous implementation of additional dt and dphi terms (green)
-and finally the current implementation (blue).  The improvement of the present
-implementation is consistent with the above injection results and this further
-demonstrates that the reimplementation has "done no harm" to the O2
-configuration.
-
-|O2_O3_LR_ROC|
-
-Review Status
--------------
-
-Do no harm check of O2 results (Complete)
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-- Comparing runs before and after (done)
-- Checking the probabilities returned by new code and old code to show consistent results (done)
-
-Check of error assumptions (For O3)
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-- Calculate theoretical delta T, delta phi and snr ratio values of an O2 injection set.  Then compute same parameters from injections.  The difference between those (in e.g., a scatter plot) should give a sense of the errors on those parameters caused by noise.  (sarah is working on it)
-- Eventually use the fisher matrix for the error estimates (chad will do it, but not for O2)
-
-
-Inclusion of virgo (Partially complete, rest for O3)
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-- Virgo should not make the analysis worse in an average sense. (done, see https://dcc.ligo.org/LIGO-G1801491)
-- Understand cases where / if virgo does downrank a trigger (addressed by below)
-- Consider having the likelihood calculation maximize over all trigger subsets (Chad and Kipp will do this for O3)
-
-
-+-------------------------------------------------+------------------------------------------+------------+
-| Names                                           | Hash                                     | Date       |
-+=================================================+==========================================+============+
-| --                                              | --                                       | --         |
-+-------------------------------------------------+------------------------------------------+------------+
-
-
-Documentation of classes and functions
---------------------------------------
-
 """
 
 
@@ -796,7 +669,10 @@ class SNRPDF(object):
         # the .reshape is needed in the event that x is a 1x1
         # array:  numpy returns a scalar from sqrt(), but we must
         # have something that we can iterate over
-        rice_rvs = lambda x: numpy.sqrt(stats.ncx2.rvs(2.0, x**2.0)).reshape(x.shape)
+
+        def rice_rvs(x):
+            return numpy.sqrt(stats.ncx2.rvs(2.0, x**2.0)).reshape(x.shape)
+
         for i in tqdm(
             range(n_samples),
             desc=f"{', '.join(sorted(instruments))} candidates",
@@ -1110,11 +986,6 @@ class NumeratorSNRCHIPDF(rate.BinnedLnPDF):
         chi2_slice,
         verbose=False,
     ):
-        try:
-            if df <= 0.0:
-                raise ValueError(f"require df >= 0: {repr(df)}")
-        except UnboundLocalError:
-            pass
         mismatches = numpy.linspace(mismatch_range[0], mismatch_range[1], 100)
 
         # FIXME:  except for the low-SNR cut, the slicing is done
@@ -1390,11 +1261,11 @@ class TimePhaseSNR(object):
     each of the new vectors is one by construction we don't track it and have
     reduced the dimensionality by three.
 
-    We won't necessarily evalute exactly this distribution, but something
+    We won't necessarily evaluate exactly this distribution, but something
     that should be proportional to it.  In order to evaluate this distribution. We
     assert that physical signals have a uniform distribution in earth based
     coordinates, :math:`\mathrm{RA}, \cos(\mathrm{DEC}), \cos(\iota), \psi`.  We
-    lay down a uniform densly sampled grid in these coordinates and assert that any
+    lay down a uniform densely sampled grid in these coordinates and assert that any
     signal should ``exactly" land on one of the grid points. We transform that
     regularly spaced grid into a grid of (irregularly spaced) points in
     :math:`\\vec{\lambda}`, which we denote as :math:`\\vec{\lambda_{\mathrm{m}i}}`
@@ -1740,7 +1611,7 @@ class TimePhaseSNR(object):
                 for combo in cls.instrument_combos(instruments):
                     key = ",".join(combo)
                     margsky[combo] = numpy.array(dgrp["marg"][key])
-            except:
+            except KeyError:
                 tree_data = None
                 margsky = None
 
@@ -1768,7 +1639,7 @@ class TimePhaseSNR(object):
             NSIDE=NSIDE,
             n_inc_angle=n_inc_angle,
             n_pol_angle=n_pol_angle,
-            **kwargs
+            **kwargs,
         )
 
     @property
@@ -1812,7 +1683,7 @@ class TimePhaseSNR(object):
     def instrument_pair_slices(self, pairs):
         """
         define slices into tree data for a given set of instrument
-        pairs (which is possibly a subset of the full availalbe pairs)
+        pairs (which is possibly a subset of the full available pairs)
         """
         s = self.slices
         return dict((pair, s[pair]) for pair in pairs)
@@ -2057,67 +1928,67 @@ class TimePhaseSNR(object):
 
 class p_of_instruments_given_horizons(object):
     """
-	The goal of this class is to compute :math:`P(\\vec{O} | \\vec{D_H},
-	s)`.  In order to compute it, the SNR is calculated for an ideal signal as a
-	function of given sky location and distance and then integrated over the
-	extrinsic parameters to figure out the probability that a signal produces an
-	above SNR event in each of the :math:`\\vec{O}` detectors.  This
-	probability is computed for many possible horizon distance combinations. In
-	other words the probability of having H and L participate in a coinc when H, L,
-	and V are operating is,
+    The goal of this class is to compute :math:`P(\\vec{O} | \\vec{D_H},
+    s)`.  In order to compute it, the SNR is calculated for an ideal signal as a
+    function of given sky location and distance and then integrated over the
+    extrinsic parameters to figure out the probability that a signal produces an
+    above SNR event in each of the :math:`\\vec{O}` detectors.  This
+    probability is computed for many possible horizon distance combinations. In
+    other words the probability of having H and L participate in a coinc when H, L,
+    and V are operating is,
 
-	.. math::
+    .. math::
 
-		P(H, L | D_H, D_L, D_V, s) = \int_\Sigma P(\\rho_{H}, \\rho_{L}, \\rho_{V} | D_H, D_L, D_V, s)
+        P(H, L | D_H, D_L, D_V, s) = \int_\Sigma P(\\rho_{H}, \\rho_{L}, \\rho_{V} | D_H, D_L, D_V, s)
 
-	where
+    where
 
-	.. math::
+    .. math::
 
-		\Sigma \equiv
-		\\begin{cases}
-			\\rho_H \geq \\rho_m \\\\
-			\\rho_H \geq \\rho_m \\\\
-			\\rho_V \leq \\rho_m
-		\end{cases}
+        \Sigma \equiv
+        \\begin{cases}
+            \\rho_H \geq \\rho_m \\\\
+            \\rho_H \geq \\rho_m \\\\
+            \\rho_V \leq \\rho_m
+        \end{cases}
 
-	with :math:`\\rho_m` as the SNR threshold of the pipeline.  We
-	construct :math:`P(\\rho_{H},\ldots | \dots)` from random sampling of uniform
-	location and orientation sources and according to distance squared.  The
-	location / orientation sampling is identical to the one used in
-	:py:class:`TimePhaseSNR`.  We add a random jitter to each SNR according to a
-	chi-squared distribution with two degrees of freedom.
+    with :math:`\\rho_m` as the SNR threshold of the pipeline.  We
+    construct :math:`P(\\rho_{H},\ldots | \dots)` from random sampling of uniform
+    location and orientation sources and according to distance squared.  The
+    location / orientation sampling is identical to the one used in
+    :py:class:`TimePhaseSNR`.  We add a random jitter to each SNR according to a
+    chi-squared distribution with two degrees of freedom.
 
-	The result of this is stored in a histogram, which means we choose quanta of horizon distances to do the calculation. Since we only care about
-	the ratios of horizon distances in this calculation, the horizon distance for
-	the first detector in alphabetical order are by convention 1.  The ratios of horizon distances for the other detectors are logarithmically spaced between 0.05 and 20.  Below are a couple of example histograms.
+    The result of this is stored in a histogram, which means we choose quanta of horizon distances to do the calculation. Since we only care about
+    the ratios of horizon distances in this calculation, the horizon distance for
+    the first detector in alphabetical order are by convention 1.  The ratios of horizon distances for the other detectors are logarithmically spaced between 0.05 and 20.  Below are a couple of example histograms.
 
-	**Example: 1D histogram for** :math:`p(H1,L1 | D_H, D_L)`:
+    **Example: 1D histogram for** :math:`p(H1,L1 | D_H, D_L)`:
 
-	This is a 1x41 array representing the following probabilities:
+    This is a 1x41 array representing the following probabilities:
 
-	+-----------------------------------------------------+------------+----------+-----------------------------------------------------+
-	| :math:`p(H1,L1| D_H = 1, D_L = 0.05)`               | ...        | ...      | :math:`p(H1,L1| D_H = 1, D_L = 19)`                 |
-	+-----------------------------------------------------+------------+----------+-----------------------------------------------------+
+    +-----------------------------------------------------+------------+----------+-----------------------------------------------------+
+    | :math:`p(H1,L1| D_H = 1, D_L = 0.05)`               | ...        | ...      | :math:`p(H1,L1| D_H = 1, D_L = 19)`                 |
+    +-----------------------------------------------------+------------+----------+-----------------------------------------------------+
 
-	Note, linear interpolation is used over the bins
+    Note, linear interpolation is used over the bins
 
-	**Example 2D histogram for** :math:`p(H1,L1,V1 | D_H, D_L, D_V)`:
+    **Example 2D histogram for** :math:`p(H1,L1,V1 | D_H, D_L, D_V)`:
 
-	This is a 41x41 array representing the following probabilities:
+    This is a 41x41 array representing the following probabilities:
 
-	+-----------------------------------------------------+------------+----------+-----------------------------------------------------+
-	| :math:`p(H1,L1,V1| D_H = 1, D_L = 0.05, D_V= 0.05)` | ...        | ...      | :math:`p(H1,L1,V1| D_H = 1, D_L = 19, D_V= 0.05)`   |
-	+-----------------------------------------------------+------------+----------+-----------------------------------------------------+
-	| :math:`p(H1,L1,V1| D_H = 1, D_L = 0.05, D_V= 0.06)` | ...        | ...      | :math:`p(H1,L1,V1| D_H = 1, D_L = 19, D_V= 0.06)`   |
-	+-----------------------------------------------------+------------+----------+-----------------------------------------------------+
-	| ...                                                 | ...        | ...      | ...                                                 |
-	+-----------------------------------------------------+------------+----------+-----------------------------------------------------+
-	| :math:`p(H1,L1,V1| D_H = 1, D_L = 0.05, D_V= 19)`   | ...        | ...      | :math:`p(H1,L1,V1| D_H = 1, D_L = 19, D_V= 19)`     |
-	+-----------------------------------------------------+------------+----------+-----------------------------------------------------+
+    +-----------------------------------------------------+------------+----------+-----------------------------------------------------+
+    | :math:`p(H1,L1,V1| D_H = 1, D_L = 0.05, D_V= 0.05)` | ...        | ...      | :math:`p(H1,L1,V1| D_H = 1, D_L = 19, D_V= 0.05)`   |
+    +-----------------------------------------------------+------------+----------+-----------------------------------------------------+
+    | :math:`p(H1,L1,V1| D_H = 1, D_L = 0.05, D_V= 0.06)` | ...        | ...      | :math:`p(H1,L1,V1| D_H = 1, D_L = 19, D_V= 0.06)`   |
+    +-----------------------------------------------------+------------+----------+-----------------------------------------------------+
+    | ...                                                 | ...        | ...      | ...                                                 |
+    +-----------------------------------------------------+------------+----------+-----------------------------------------------------+
+    | :math:`p(H1,L1,V1| D_H = 1, D_L = 0.05, D_V= 19)`   | ...        | ...      | :math:`p(H1,L1,V1| D_H = 1, D_L = 19, D_V= 19)`     |
+    +-----------------------------------------------------+------------+----------+-----------------------------------------------------+
 
-	Note, linear interpolation is used over the bins
-	"""
+    Note, linear interpolation is used over the bins
+    """
 
     def __init__(
         self,
@@ -2267,7 +2138,7 @@ class p_of_instruments_given_horizons(object):
                 # points each)) for a total of 221952 source
                 # locations and orientations
                 #
-                # 2) We interate over 200 points in distance
+                # 2) We iterate over 200 points in distance
                 # between a LOW value and a HIGH value taken
                 # from the range of effective distances between
                 # detectors in the sky grid that should ensure
@@ -2348,17 +2219,17 @@ class p_of_instruments_given_horizons(object):
                     total += count
                 if bin_stop is None:
                     # normalize the result so that the sum at this horizon ratio is one over all the combinations
-                    for I in self.histograms:
-                        self.histograms[I][horizontuple] /= total
+                    for j in self.histograms:
+                        self.histograms[j][horizontuple] /= total
         self.mkinterp()
 
     def mkinterp(self):
         """
-        Create an interpolated represenation over the grid of horizon ratios
+        Create an interpolated representation over the grid of horizon ratios
         """
         self.interps = {}
-        for I in self.histograms:
-            self.interps[I] = rate.InterpBinnedArray(self.histograms[I])
+        for i in self.histograms:
+            self.interps[i] = rate.InterpBinnedArray(self.histograms[i])
 
     def __call__(self, instruments, horizon_distances):
         """
@@ -2436,7 +2307,7 @@ class p_of_instruments_given_horizons(object):
             hmin=hmin,
             hmax=hmax,
             histograms=histograms,
-            **kwargs
+            **kwargs,
         )
 
 

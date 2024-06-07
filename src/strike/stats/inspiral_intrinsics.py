@@ -25,9 +25,7 @@
 
 
 import h5py
-import math
 import numpy
-import os
 
 try:
     from scipy.interpolate import PPoly
@@ -49,13 +47,6 @@ except ImportError:
 
 
 from strike import stats as gstlalstats
-
-
-# FIXME:  caution, this information might get organized differently later.
-# for now we just need to figure out where the gstlal-inspiral directory in
-# share/ is.  don't write anything that assumes that this module will
-# continue to define any of these symbols
-from strike import paths as strike_config_paths
 
 
 __all__ = ["UniformInTemplatePopulationModel", "SourcePopulationModel"]
