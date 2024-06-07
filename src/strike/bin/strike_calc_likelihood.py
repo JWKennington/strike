@@ -46,11 +46,11 @@ from lalburst import calc_likelihood
 from lalinspiral import thinca
 from lal.utils import CacheEntry
 
-from gstlal import far
+from strike.stats import far
 
-from greg.stats import likelihood_ratio
+from strike.stats import likelihood_ratio
 
-process_name = "greg_calc_likelihood"
+process_name = "strike_calc_likelihood"
 
 
 __author__ = "Leo Tsukada <leo.tsukada@ligo.org>"
