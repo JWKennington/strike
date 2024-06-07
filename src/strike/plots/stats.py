@@ -30,7 +30,7 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg as FigureCanvas
 from matplotlib import pyplot
 import numpy
 from lalburst.snglcoinc import light_travel_time
-from greg.plots import util as plotutil
+from strike.plots import util as plotutil
 
 matplotlib.rcParams.update(
     {
