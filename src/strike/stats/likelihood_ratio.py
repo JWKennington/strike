@@ -1368,21 +1368,15 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
             or "chi2s_over_snr2s" not in out
             or "combochi2s_over_snr2s" not in out
         )
-        # FIXME : don't store use_combochisq as a static attribute. Instead,
-        # dynamically set while during LR evaluation and remove the below
-        # checking.
-        if self.use_combochisq:
-            chi_type = "combochi"
-        else:
-            chi_type = "chi"
-        out["snrs"] = {}
-        out[f"{chi_type}2s_over_snr2s"] = {}
-        for instrument in out["instruments"]:
-            key = f"{instrument}_snr_{chi_type}"
-            (
-                out["snrs"][instrument],
-                out[f"{chi_type}2s_over_snr2s"][instrument],
-            ), lnP = self.snrchi2gens[key]()
+        for chi_type in ["chi", "combochi"]:
+            out["snrs"] = {}
+            out[f"{chi_type}2s_over_snr2s"] = {}
+            for instrument in out["instruments"]:
+                key = f"{instrument}_snr_{chi_type}"
+                (
+                    out["snrs"][instrument],
+                    out[f"{chi_type}2s_over_snr2s"][instrument],
+                ), lnP = self.snrchi2gens[key]()
         return out
 
     def setup_paramgen(self):
