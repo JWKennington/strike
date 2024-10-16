@@ -1301,6 +1301,13 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
                     for chi in ("chi", "combochi")
                 )
 
+        # set up an array to store noise events, which will
+        # be added to snr-chisq histograms in bulk after
+        # accumulating 1000 events, for performance reasons
+        self.noise_event_array_chi = []
+        self.noise_event_array_combochi = []
+        self.noise_event_array_limit = 1000
+
         self.count_tracker_chi_temp = {ifo: OrderedDict() for ifo in self.instruments}
         self.count_tracker_combochi_temp = {
             ifo: OrderedDict() for ifo in self.instruments
@@ -1481,30 +1488,56 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
         num_keys = (
             500  # max number of time keys after which old temp counts are deleted
         )
-        for chi_type in ("chi", "combochi"):
-            key = f"{event.ifo}_snr_{chi_type}"
-            chisq = getattr(event, f"{chi_type}sq")
-            binning = getattr(self, f"snr_{chi_type}_binning")
-            ct_temp = getattr(self, f"count_tracker_{chi_type}_temp")
 
-            self.snr_chisq_lnpdf_noise[key].count[
-                event.snr, chisq / event.snr**2.0
-            ] += 1.0
-            self.snr_chisq_lnpdf_noise[key].count[
-                event.snr, chisq / event.snr**2.0
-            ] += 1.0
+        # prevent repeated attribute lookups
+        snr = event.snr
+        chisq = event.chisq
+        combochisq = event.combochisq
+        end = event.end
+        ifo = event.ifo
 
-            if event.snr >= 6 and (chisq / event.snr**2.0) <= 4e-2:
-                count = numpy.ravel_multi_index(
-                    binning(event.snr, chisq / event.snr**2.0),
-                    binning.shape,
-                )
-                if self.time_key(int(event.end)) in ct_temp[event.ifo].keys():
-                    ct_temp[event.ifo][self.time_key(int(event.end))].append(count)
-                else:
-                    ct_temp[event.ifo][self.time_key(int(event.end))] = [count]
-                while len(ct_temp[event.ifo].keys()) > num_keys:
-                    ct_temp[event.ifo].popitem(last=False)
+        # add relevant event info to the noise event array
+        self.noise_event_array_chi.append((snr, chisq/snr**2.0))
+        self.noise_event_array_combochi.append((snr, combochisq/snr**2.0))
+
+        # the following code isn't consolidated in a loop or
+        # function call to improve performance, which is 
+        # critical for a fast or large analysis
+        if len(self.noise_event_array_chi) >= self.noise_event_array_limit:
+            self.snr_chisq_lnpdf_noise[f"{ifo}_snr_chi"].array += numpy.histogramdd(numpy.array(self.noise_event_array_chi), bins = numpy.array([_bin.boundaries for _bin in self.snr_chi_binning], dtype = 'object'))[0]
+            self.noise_event_array_chi = []
+
+        if len(self.noise_event_array_combochi) >= self.noise_event_array_limit:
+            self.snr_chisq_lnpdf_noise[f"{ifo}_snr_combochi"].array += numpy.histogramdd(numpy.array(self.noise_event_array_combochi), bins = numpy.array([_bin.boundaries for _bin in self.snr_combochi_binning], dtype = 'object'))[0]
+            self.noise_event_array_combochi = []
+
+        binning = self.snr_chi_binning
+        ct_temp = self.count_tracker_chi_temp
+        if snr >= 6 and (chisq / snr**2.0) <= 4e-2:
+            count = numpy.ravel_multi_index(
+                binning(snr, chisq / snr**2.0),
+                binning.shape,
+            )
+            if self.time_key(int(end)) in ct_temp[ifo].keys():
+                ct_temp[ifo][self.time_key(int(end))].append(count)
+            else:
+                ct_temp[ifo][self.time_key(int(end))] = [count]
+            while len(ct_temp[ifo].keys()) > num_keys:
+                ct_temp[ifo].popitem(last=False)
+
+        binning = self.snr_combochi_binning
+        ct_temp = self.count_tracker_combochi_temp
+        if snr >= 6 and (combochisq / snr**2.0) <= 4e-2:
+            count = numpy.ravel_multi_index(
+                binning(snr, combochisq / snr**2.0),
+                binning.shape,
+            )
+            if self.time_key(int(end)) in ct_temp[ifo].keys():
+                ct_temp[ifo][self.time_key(int(end))].append(count)
+            else:
+                ct_temp[ifo][self.time_key(int(end))] = [count]
+            while len(ct_temp[ifo].keys()) > num_keys:
+                ct_temp[ifo].popitem(last=False)
 
     def train_signal(self, event, **kwargs):
         #
