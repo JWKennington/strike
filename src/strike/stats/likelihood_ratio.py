@@ -161,6 +161,10 @@ class PFactor(object):
                 "not enough instruments (%s) to satisfy min_instruments=%d"
                 % (", ".join(sorted(instruments)), min_instruments)
             )
+        if self.template_ids is not None and type(self.template_ids) != frozenset:
+            self.template_ids = frozenset(self.template_ids)
+        if type(self.instruments) != frozenset:
+            self.instruments = frozenset(self.instruments)
 
         # FIXME : revisit the need of CoincRates module class initialize a
         # CoincRates object.  NOTE:  this is potentially time-consuming.  the
