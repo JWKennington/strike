@@ -46,7 +46,6 @@ from lal.utils import CacheEntry
 from sgnl import svd_bank
 
 from strike.stats import likelihood_ratio
-from strike.stats import far
 
 
 @ligolw_array.use_in
@@ -299,12 +298,9 @@ def main():
         #
         # Otherwise we have a seed and we will only overide signal options for e.g., a rerank
         #
-        rankingstat, _ = far.parse_likelihood_control_doc(
-            far.ligolw_utils.load_filename(
-                options.seed_likelihood,
-                verbose=options.verbose,
-                contenthandler=far.RankingStat.LIGOLWContentHandler,
-            )
+        rankingstat = likelihood_ratio.LnLikelihoodRatio.load(
+            url=options.seed_likelihood,
+            verbose=options.verbose,
         )
         if options.mass_model_file is not None:
             rankingstat.population_model_file = options.mass_model_file
@@ -331,13 +327,6 @@ def main():
     # record results in output file
     #
 
-    far.gen_likelihood_control_doc(xmldoc, rankingstat, None)
-
-    #
-    # done
-    #
-
-    process.set_end_time_now()
-    ligolw_utils.write_filename(
-        xmldoc, options.write_likelihood, verbose=options.verbose
+    rankingstat.save(
+        url=options.write_likelihood, process=process, verbose=options.verbose
     )

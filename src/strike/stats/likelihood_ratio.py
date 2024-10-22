@@ -570,10 +570,6 @@ class P_of_tref_given_Template(PFactor):
                 (instrument, horizonhistory.NearestLeafTree())
                 for instrument in self.instruments
             )
-            self.start = self.stop = None
-        else:
-            self.start = float(self.horizon_history.minkey())
-            self.stop = float(self.horizon_history.maxkey())
 
     def lnp_signal(self, **kwargs):
         """
@@ -638,7 +634,7 @@ class P_of_tref_given_Template(PFactor):
         assert "horizons" not in out and "t_ref" not in out and "segments" not in out
         # FIXME : currently ifo combo is assumed to be fixed for simplicity but
         # needs to be fixed in the future.
-        out["t_ref"] = self.random_uniform(self.start, self.stop)
+        out["t_ref"] = self.t_and_rate_gen()
         # FIXME! Don't hard code 10s. We need to store template durations by ID
         # in the dist stats files.
         # FIXME : technically, trigger time should be different detector by
@@ -656,6 +652,7 @@ class P_of_tref_given_Template(PFactor):
 
     def setup_paramgen(self):
         super(P_of_tref_given_Template, self).setup_paramgen()
+        self.t_and_rate_gen = iter(self.triggerrates.random_uniform()).__next__
 
     def __iadd__(self, other):
         super(P_of_tref_given_Template, self).__iadd__(other)
@@ -1616,7 +1613,7 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
         for signal_or_noise in histograms:
             snr_chisq_lnpdfs = getattr(self, f"snr_chisq_lnpdf_{signal_or_noise}")
             for key, lnpdf in snr_chisq_lnpdfs.items():
-                if signal_or_noise != "signal" or not getattr(self, "skip_kde", False):
+                if signal_or_noise != "signal":
                     # construct the density estimation kernel.  be
                     # extremely conservative and assume only 1 in 10
                     # samples are independent, but assume there are
@@ -2651,8 +2648,10 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
             )
             return cls.from_xml(xmldoc, LIGOLW_BASE_NAME)
 
-    def save(self, url, verbose=False):
+    def save(self, url, process=None, verbose=False):
         xmldoc = self.to_xml()
+        if process is not None:
+            process.set_end_time_now()
         ligolw_utils.write_url(xmldoc, url, verbose=verbose)
 
     @classmethod
