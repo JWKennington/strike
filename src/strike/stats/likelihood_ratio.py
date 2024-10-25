@@ -1313,7 +1313,7 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
                     inspiral_extrinsics.NumeratorSNRCHIPDF(self.snr_chi_binning)
                 )
                 self.snr_chisq_lnpdf_signal[f"{instrument}_snr_combochi"] = (
-                    rate.BinnedLnPDF(self.snr_combochi_binning)
+                    inspiral_extrinsics.NumeratorSNRCHIPDF(self.snr_combochi_binning)
                 )
         else:
             assert set(self.snr_chisq_lnpdf_signal.keys()) == set(
