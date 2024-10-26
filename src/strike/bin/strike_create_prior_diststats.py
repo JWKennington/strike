@@ -181,8 +181,6 @@ def parse_command_line():
                     verbose=options.verbose,
                 )
             ):
-                if bank.bank_type != "signal_model":
-                    continue
                 template_ids += [row.template_id for row in bank.sngl_inspiral_table]
                 for i, chisq in enumerate(lambda_eta_sums.keys()):
                     for j, label in enumerate(lambda_eta_sums_label):
