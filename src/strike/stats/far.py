@@ -81,12 +81,8 @@ def binned_log_likelihood_ratio_rates_from_samples(
             raise ValueError(
                 "encountered NaN signal or noise model probability densities"
             )
-        signal_lr_lnpdf_count[
-            ln_lamb,
-        ] += exp(lnP_signal)
-        noise_lr_lnpdf_count[
-            ln_lamb,
-        ] += exp(lnP_noise)
+        signal_lr_lnpdf_count[ln_lamb,] += exp(lnP_signal)
+        noise_lr_lnpdf_count[ln_lamb,] += exp(lnP_noise)
 
 
 #
@@ -300,9 +296,7 @@ WHERE
                     "zero-lag candidate encountered with template ID not for\
                     this RankingStatPDF"
                 )
-            self.zero_lag_lr_lnpdf.count[
-                ln_likelihood_ratio,
-            ] += 1.0
+            self.zero_lag_lr_lnpdf.count[ln_likelihood_ratio,] += 1.0
         self.zero_lag_lr_lnpdf.normalize()
 
     def density_estimate_zero_lag_rates(self):
@@ -549,9 +543,7 @@ class FAPFAR(object):
         assert (
             counts.array >= 0.0
         ).all(), "zero lag log likelihood ratio rates contain negative values"
-        self.count_above_threshold = counts[
-            rate_normalization_lr_threshold:,
-        ].sum()
+        self.count_above_threshold = counts[rate_normalization_lr_threshold:,].sum()
 
         # get noise model ranking stat values and event counts from
         # bins

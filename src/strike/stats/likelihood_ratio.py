@@ -161,6 +161,10 @@ class PFactor(object):
                 "not enough instruments (%s) to satisfy min_instruments=%d"
                 % (", ".join(sorted(instruments)), min_instruments)
             )
+        if self.template_ids is not None and type(self.template_ids) != frozenset:
+            self.template_ids = frozenset(self.template_ids)
+        if type(self.instruments) != frozenset:
+            self.instruments = frozenset(self.instruments)
 
         # FIXME : revisit the need of CoincRates module class initialize a
         # CoincRates object.  NOTE:  this is potentially time-consuming.  the
@@ -259,11 +263,13 @@ class PFactor(object):
         xml.appendChild(
             ligolw_param.Param.from_pyvalue(
                 "template_ids",
-                ",".join(
-                    "%d" % template_id for template_id in sorted(self.template_ids)
-                )
-                if self.template_ids is not None
-                else None,
+                (
+                    ",".join(
+                        "%d" % template_id for template_id in sorted(self.template_ids)
+                    )
+                    if self.template_ids is not None
+                    else None
+                ),
             )
         )
         # FIXME this is not an ideal way to get only one into the file
@@ -490,12 +496,14 @@ class P_of_Template(PFactor):
         xml.appendChild(
             ligolw_param.Param.from_pyvalue(
                 "counts_by_template_id",
-                ",".join(
-                    "%d" % self.counts_by_template_id[template_id]
-                    for template_id in sorted(self.template_ids)
-                )
-                if self.counts_by_template_id is not None
-                else None,
+                (
+                    ",".join(
+                        "%d" % self.counts_by_template_id[template_id]
+                        for template_id in sorted(self.template_ids)
+                    )
+                    if self.counts_by_template_id is not None
+                    else None
+                ),
             )
         )
         # FIXME : do we want to store "population model" instance itself? or Is
@@ -562,10 +570,6 @@ class P_of_tref_given_Template(PFactor):
                 (instrument, horizonhistory.NearestLeafTree())
                 for instrument in self.instruments
             )
-            self.start = self.stop = None
-        else:
-            self.start = float(self.horizon_history.minkey())
-            self.stop = float(self.horizon_history.maxkey())
 
     def lnp_signal(self, **kwargs):
         """
@@ -630,7 +634,7 @@ class P_of_tref_given_Template(PFactor):
         assert "horizons" not in out and "t_ref" not in out and "segments" not in out
         # FIXME : currently ifo combo is assumed to be fixed for simplicity but
         # needs to be fixed in the future.
-        out["t_ref"] = self.random_uniform(self.start, self.stop)
+        out["t_ref"] = self.t_and_rate_gen()
         # FIXME! Don't hard code 10s. We need to store template durations by ID
         # in the dist stats files.
         # FIXME : technically, trigger time should be different detector by
@@ -648,6 +652,7 @@ class P_of_tref_given_Template(PFactor):
 
     def setup_paramgen(self):
         super(P_of_tref_given_Template, self).setup_paramgen()
+        self.t_and_rate_gen = iter(self.triggerrates.random_uniform()).__next__
 
     def __iadd__(self, other):
         super(P_of_tref_given_Template, self).__iadd__(other)
@@ -688,9 +693,11 @@ class P_of_tref_given_Template(PFactor):
         xml.appendChild(
             ligolw_param.Param.from_pyvalue(
                 "horizon_factors",
-                json.dumps(self.horizon_factors)
-                if self.horizon_factors is not None
-                else None,
+                (
+                    json.dumps(self.horizon_factors)
+                    if self.horizon_factors is not None
+                    else None
+                ),
             )
         )
         return xml
@@ -1064,18 +1071,20 @@ class P_of_dt_dphi_given_tref_Template(PFactor):
         assert "dt" not in out or "dphi" not in out
         instrument_ref = sorted(out["instruments"])[0]
         out["dphi"] = {
-            instrument: self.uniform(0, self.two_pi)
-            if instrument != instrument_ref
-            else 0.0
+            instrument: (
+                self.uniform(0, self.two_pi) if instrument != instrument_ref else 0.0
+            )
             for instrument in kwargs["instruments"]
         }
         out["dt"] = {
-            instrument: self.uniform(
-                -snglcoinc.light_travel_time(instrument, instrument_ref),
-                snglcoinc.light_travel_time(instrument, instrument_ref),
+            instrument: (
+                self.uniform(
+                    -snglcoinc.light_travel_time(instrument, instrument_ref),
+                    snglcoinc.light_travel_time(instrument, instrument_ref),
+                )
+                if instrument != instrument_ref
+                else 0.0
             )
-            if instrument != instrument_ref
-            else 0.0
             for instrument in kwargs["instruments"]
         }
 
@@ -1300,12 +1309,12 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
         # install SNR, chi^2 PDFs for signal model.
         if not self.snr_chisq_lnpdf_signal:
             for instrument in self.instruments:
-                self.snr_chisq_lnpdf_signal[
-                    f"{instrument}_snr_chi"
-                ] = inspiral_extrinsics.NumeratorSNRCHIPDF(self.snr_chi_binning)
-                self.snr_chisq_lnpdf_signal[
-                    f"{instrument}_snr_combochi"
-                ] = rate.BinnedLnPDF(self.snr_combochi_binning)
+                self.snr_chisq_lnpdf_signal[f"{instrument}_snr_chi"] = (
+                    inspiral_extrinsics.NumeratorSNRCHIPDF(self.snr_chi_binning)
+                )
+                self.snr_chisq_lnpdf_signal[f"{instrument}_snr_combochi"] = (
+                    inspiral_extrinsics.NumeratorSNRCHIPDF(self.snr_combochi_binning)
+                )
         else:
             assert set(self.snr_chisq_lnpdf_signal.keys()) == set(
                 f"{instrument}_snr_{chi}"
@@ -1598,7 +1607,7 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
         for signal_or_noise in histograms:
             snr_chisq_lnpdfs = getattr(self, f"snr_chisq_lnpdf_{signal_or_noise}")
             for key, lnpdf in snr_chisq_lnpdfs.items():
-                if signal_or_noise != "signal" or not getattr(self, "skip_kde", False):
+                if signal_or_noise != "signal":
                     # construct the density estimation kernel.  be
                     # extremely conservative and assume only 1 in 10
                     # samples are independent, but assume there are
@@ -1697,9 +1706,7 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
                     combochisq = True if chi_type == "combochi" else False
                     if "snrs" in kwargs and instrument in kwargs["snrs"]:
                         snr = kwargs["snrs"][instrument]
-                        chisq = (
-                            kwargs[f"{chi_type}2s_over_snr2s"][instrument] * snr**2
-                        )
+                        chisq = kwargs[f"{chi_type}2s_over_snr2s"][instrument] * snr**2
                     else:
                         snr = None
                         chisq = None
@@ -2635,8 +2642,10 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
             )
             return cls.from_xml(xmldoc, LIGOLW_BASE_NAME)
 
-    def save(self, url, verbose=False):
+    def save(self, url, process=None, verbose=False):
         xmldoc = self.to_xml()
+        if process is not None:
+            process.set_end_time_now()
         ligolw_utils.write_url(xmldoc, url, verbose=verbose)
 
     @classmethod
