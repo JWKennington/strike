@@ -237,7 +237,7 @@ class PFactor(object):
 
         return self
 
-    def train_noise(self, event):
+    def train_noise(self, event_list):
         pass
 
     def train_signal(self, event, **kwargs):
@@ -458,10 +458,12 @@ class P_of_Template(PFactor):
             self.population_model_file = other.population_model_file
         return self
 
-    def train_noise(self, event):
-        if event.template_id not in self.template_ids:
-            raise ValueError("event from wrong template")
-        self.counts_by_template_id[event.template_id] += 1
+    def train_noise(self, event_list):
+        template_ids = {event.template_id for event in event_list}
+        if not template_ids.issubset(self.template_ids):
+            raise ValueError(f"event from wrong template. Offending template ids: {template_ids - self.template_ids}")
+        for event in event_list:
+            self.counts_by_template_id[event.template_id] += 1
 
     def copy(self):
         new = super(P_of_Template, self).copy()
@@ -1110,7 +1112,7 @@ class P_of_dt_dphi_given_tref_Template(PFactor):
 
         return self
 
-    def train_noise(self, event):
+    def train_noise(self, event_list):
         pass
 
     def train_signal(self, event, **kwargs):
@@ -1301,13 +1303,6 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
                     for chi in ("chi", "combochi")
                 )
 
-        # set up an array to store noise events, which will
-        # be added to snr-chisq histograms in bulk after
-        # accumulating 1000 events, for performance reasons
-        self.noise_event_array_chi = []
-        self.noise_event_array_combochi = []
-        self.noise_event_array_limit = 1000
-
         self.count_tracker_chi_temp = {ifo: OrderedDict() for ifo in self.instruments}
         self.count_tracker_combochi_temp = {
             ifo: OrderedDict() for ifo in self.instruments
@@ -1452,7 +1447,7 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
                         ct_self[ifo][gpstime] = ct_other[ifo][gpstime]
         return self
 
-    def train_noise(self, event):
+    def train_noise(self, event_list):
         # this test is intended to fail if .template_ids is None:
         # must not collect trigger statistics unless we can verify
         # that they are for the correct templates. however, this test
@@ -1460,8 +1455,9 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
         # 'noise_model' triggers are excluded from template_ids on
         # purpose. but by definition, 'noise_model' triggers are for
         # denominator.
-        if event.template_id not in self.template_ids:
-            raise ValueError("event from wrong template")
+        template_ids = {event.template_id for event in event_list}
+        if not template_ids.issubset(self.template_ids):
+            raise ValueError(f"event from wrong template. Offending template ids: {template_ids - self.template_ids}")
         # ignore events below threshold.  the trigger generation
         # mechanism now produces sub-threshold triggers to
         # facilitate the construction of sky maps in the online
@@ -1481,63 +1477,56 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
         # resolve the problem by excluding sub-threshold triggers
         # from the "-from-triggers" method in far.py.  there is a
         # FIXME related to this same issue in that code.
-        if event.snr < self.snr_min:
+        event_list_above_snr_min = []
+        for event in event_list:
+            if event.snr >= self.snr_min:
+                event_list_above_snr_min.append(event)
+        if len(event_list_above_snr_min) == 0:
             return
+
+        # check that all the events provided correspond to the same ifo
+        ifo_list = [event.ifo for event in event_list]
+        assert len(set(ifo_list)) == 1, "events corresponding to multiple ifos provided to train_noise"
+        ifo = ifo_list[0]
+
         # track counts in time-dependent manner at given granularity
         # NOTE: only store counts for events in the tail
         num_keys = (
             500  # max number of time keys after which old temp counts are deleted
         )
 
-        # prevent repeated attribute lookups
-        snr = event.snr
-        chisq = event.chisq
-        combochisq = event.combochisq
-        end = event.end
-        ifo = event.ifo
+        for chi_type in ("chi", "combochi"):
+            key = f"{event.ifo}_snr_{chi_type}"
+            binning = getattr(self, f"snr_{chi_type}_binning")
+            bins = numpy.array([_bin.boundaries for _bin in binning], dtype = 'object')
+            ct_temp = getattr(self, f"count_tracker_{chi_type}_temp")
 
-        # add relevant event info to the noise event array
-        self.noise_event_array_chi.append((snr, chisq/snr**2.0))
-        self.noise_event_array_combochi.append((snr, combochisq/snr**2.0))
+            noise_events = [(event.snr, getattr(event, f"{chi_type}sq")/event.snr**2.0) for event in event_list_above_snr_min]
+            self.snr_chisq_lnpdf_noise[key].array += numpy.histogramdd(numpy.array(noise_events), bins = bins)[0]
 
-        # the following code isn't consolidated in a loop or
-        # function call to improve performance, which is 
-        # critical for a fast or large analysis
-        if len(self.noise_event_array_chi) >= self.noise_event_array_limit:
-            self.snr_chisq_lnpdf_noise[f"{ifo}_snr_chi"].array += numpy.histogramdd(numpy.array(self.noise_event_array_chi), bins = numpy.array([_bin.boundaries for _bin in self.snr_chi_binning], dtype = 'object'))[0]
-            self.noise_event_array_chi = []
+            # arrange events in a form suitable for the count tracker
+            ct_events = {}
+            for event in event_list_above_snr_min:
+                if event.snr >= 6 and (getattr(event, f"{chi_type}sq") / event.snr**2.0) <= 4e-2:
+                    ct_events.setdefault(self.time_key(int(event.end)), []).append((event.snr, getattr(event, f"{chi_type}sq") / event.snr**2.0))
 
-        if len(self.noise_event_array_combochi) >= self.noise_event_array_limit:
-            self.snr_chisq_lnpdf_noise[f"{ifo}_snr_combochi"].array += numpy.histogramdd(numpy.array(self.noise_event_array_combochi), bins = numpy.array([_bin.boundaries for _bin in self.snr_combochi_binning], dtype = 'object'))[0]
-            self.noise_event_array_combochi = []
+            for _time_key, events in ct_events.items():
+                # find indices for the count tracker events
+                # numpy.digitize does a similar calculation to numpy.histogramdd or
+                # binning[snr, chisq/snr**2], but always returns an index greater by 1
+                # numpy.digitize also requires the calculation is each dimension
+                # to be done separately
+                indices_snr = numpy.digitize(numpy.array(events)[:,0], bins = bins[0]) - 1
+                indices_chisq = numpy.digitize(numpy.array(events)[:,1], bins = bins[1]) - 1
 
-        binning = self.snr_chi_binning
-        ct_temp = self.count_tracker_chi_temp
-        if snr >= 6 and (chisq / snr**2.0) <= 4e-2:
-            count = numpy.ravel_multi_index(
-                binning(snr, chisq / snr**2.0),
-                binning.shape,
-            )
-            if self.time_key(int(end)) in ct_temp[ifo].keys():
-                ct_temp[ifo][self.time_key(int(end))].append(count)
-            else:
-                ct_temp[ifo][self.time_key(int(end))] = [count]
-            while len(ct_temp[ifo].keys()) > num_keys:
-                ct_temp[ifo].popitem(last=False)
-
-        binning = self.snr_combochi_binning
-        ct_temp = self.count_tracker_combochi_temp
-        if snr >= 6 and (combochisq / snr**2.0) <= 4e-2:
-            count = numpy.ravel_multi_index(
-                binning(snr, combochisq / snr**2.0),
-                binning.shape,
-            )
-            if self.time_key(int(end)) in ct_temp[ifo].keys():
-                ct_temp[ifo][self.time_key(int(end))].append(count)
-            else:
-                ct_temp[ifo][self.time_key(int(end))] = [count]
-            while len(ct_temp[ifo].keys()) > num_keys:
-                ct_temp[ifo].popitem(last=False)
+                # add them to the count tracker
+                counts = numpy.ravel_multi_index([indices_snr, indices_chisq], binning.shape)
+                if _time_key in ct_temp[ifo]:
+                    ct_temp[ifo][_time_key] = numpy.concatenate((ct_temp[ifo][_time_key], counts))
+                else:
+                    ct_temp[ifo][_time_key] = counts
+                while len(ct_temp[ifo]) > num_keys:
+                    ct_temp[ifo].popitem(last=False)
 
     def train_signal(self, event, **kwargs):
         #
@@ -2107,9 +2096,9 @@ class LnLRDensityCL(object):
     # def segmentlists(self):
     #     return self.denominator.segmentlists
 
-    def train_noise(self, event):
+    def train_noise(self, event_list):
         for term in self.terms.values():
-            term.train_noise(event)
+            term.train_noise(event_list)
 
     def train_signal(self, event, **kwargs):
         for term in self.terms.values():
