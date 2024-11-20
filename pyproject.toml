@@ -24,7 +24,6 @@ classifiers = [
 
 [project.scripts]
 strike_calc_likelihood = "strike.bin.strike_calc_likelihood:main"
-strike_create_prior_diststats = "strike.bin.strike_create_prior_diststats:main"
 
 [project.urls]
 Homepage = "https://git.ligo.org/greg/strike"
