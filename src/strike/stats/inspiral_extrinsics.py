@@ -1001,9 +1001,9 @@ class NumeratorSNRCHIPDF(rate.BinnedLnPDF):
         # everywhere on the domain.  can ncx2pdf() be made to work
         # everywhere?
         snrindices, rcossindices = lnpdf.bins[snr_slice, chi2_slice]
-        # add one extra bin to the max SNR boundary to the mask to make sure the
-        # sampling job won't get Nan with the interpolator class.
-        snrindices = slice(snrindices.start, snrindices.stop + 1, snrindices.step)
+        # add one extra bin to either side of SNR boundaries to the mask to make
+        # sure the sampling job won't get Nan with the interpolator class.
+        snrindices = slice(snrindices.start-1, snrindices.stop + 1, snrindices.step)
         snr, dsnr = (
             lnpdf.bins[0].centres()[snrindices],
             lnpdf.bins[0].upper()[snrindices] - lnpdf.bins[0].lower()[snrindices],
@@ -2362,118 +2362,57 @@ class InspiralExtrinsics(object):
     """
 
     p_of_ifos = {}
-    p_of_ifos[
-        (
-            "H1",
-            "K1",
-            "L1",
-            "V1",
-        )
-    ] = p_of_instruments_given_horizons.from_hdf5(
+    p_of_ifos[("H1", "K1", "L1", "V1",)] = p_of_instruments_given_horizons.from_hdf5(
         os.path.join(
             strike_config_paths["pkgdatadir"], "H1K1L1V1_p_of_instruments_given_H_d.h5"
         )
     )
-    p_of_ifos[
-        (
-            "H1",
-            "L1",
-            "V1",
-        )
-    ] = p_of_instruments_given_horizons.from_hdf5(
+    p_of_ifos[("H1", "L1", "V1",)] = p_of_instruments_given_horizons.from_hdf5(
         os.path.join(
             strike_config_paths["pkgdatadir"], "H1L1V1_p_of_instruments_given_H_d.h5"
         )
     )
-    p_of_ifos[
-        (
-            "H1",
-            "K1",
-            "V1",
-        )
-    ] = p_of_instruments_given_horizons.from_hdf5(
+    p_of_ifos[("H1", "K1", "V1",)] = p_of_instruments_given_horizons.from_hdf5(
         os.path.join(
             strike_config_paths["pkgdatadir"], "H1K1V1_p_of_instruments_given_H_d.h5"
         )
     )
-    p_of_ifos[
-        (
-            "H1",
-            "K1",
-            "L1",
-        )
-    ] = p_of_instruments_given_horizons.from_hdf5(
+    p_of_ifos[("H1", "K1", "L1",)] = p_of_instruments_given_horizons.from_hdf5(
         os.path.join(
             strike_config_paths["pkgdatadir"], "H1K1L1_p_of_instruments_given_H_d.h5"
         )
     )
-    p_of_ifos[
-        (
-            "K1",
-            "L1",
-            "V1",
-        )
-    ] = p_of_instruments_given_horizons.from_hdf5(
+    p_of_ifos[("K1", "L1", "V1",)] = p_of_instruments_given_horizons.from_hdf5(
         os.path.join(
             strike_config_paths["pkgdatadir"], "K1L1V1_p_of_instruments_given_H_d.h5"
         )
     )
-    p_of_ifos[
-        (
-            "H1",
-            "L1",
-        )
-    ] = p_of_instruments_given_horizons.from_hdf5(
+    p_of_ifos[("H1", "L1",)] = p_of_instruments_given_horizons.from_hdf5(
         os.path.join(
             strike_config_paths["pkgdatadir"], "H1L1_p_of_instruments_given_H_d.h5"
         )
     )
-    p_of_ifos[
-        (
-            "H1",
-            "V1",
-        )
-    ] = p_of_instruments_given_horizons.from_hdf5(
+    p_of_ifos[("H1", "V1",)] = p_of_instruments_given_horizons.from_hdf5(
         os.path.join(
             strike_config_paths["pkgdatadir"], "H1V1_p_of_instruments_given_H_d.h5"
         )
     )
-    p_of_ifos[
-        (
-            "L1",
-            "V1",
-        )
-    ] = p_of_instruments_given_horizons.from_hdf5(
+    p_of_ifos[("L1", "V1",)] = p_of_instruments_given_horizons.from_hdf5(
         os.path.join(
             strike_config_paths["pkgdatadir"], "L1V1_p_of_instruments_given_H_d.h5"
         )
     )
-    p_of_ifos[
-        (
-            "H1",
-            "K1",
-        )
-    ] = p_of_instruments_given_horizons.from_hdf5(
+    p_of_ifos[("H1", "K1",)] = p_of_instruments_given_horizons.from_hdf5(
         os.path.join(
             strike_config_paths["pkgdatadir"], "H1K1_p_of_instruments_given_H_d.h5"
         )
     )
-    p_of_ifos[
-        (
-            "K1",
-            "L1",
-        )
-    ] = p_of_instruments_given_horizons.from_hdf5(
+    p_of_ifos[("K1", "L1",)] = p_of_instruments_given_horizons.from_hdf5(
         os.path.join(
             strike_config_paths["pkgdatadir"], "K1L1_p_of_instruments_given_H_d.h5"
         )
     )
-    p_of_ifos[
-        (
-            "K1",
-            "V1",
-        )
-    ] = p_of_instruments_given_horizons.from_hdf5(
+    p_of_ifos[("K1", "V1",)] = p_of_instruments_given_horizons.from_hdf5(
         os.path.join(
             strike_config_paths["pkgdatadir"], "K1V1_p_of_instruments_given_H_d.h5"
         )

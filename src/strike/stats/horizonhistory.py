@@ -26,13 +26,11 @@ except ImportError:
     NegInf = float("-inf")
     PosInf = float("+inf")
 import math
-import numpy
 import random
 
-
-from ligo.lw import ligolw
+import numpy
 from ligo.lw import array as ligolw_array
-
+from ligo.lw import ligolw
 
 __all__ = ["NearestLeafTree", "HorizonHistories"]
 
