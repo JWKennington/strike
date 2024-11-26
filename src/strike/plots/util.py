@@ -31,10 +31,10 @@
 
 
 import math
-import numpy
 import re
-from matplotlib.colors import hex2color
 
+import numpy
+from matplotlib.colors import hex2color
 
 golden_ratio = (1.0 + math.sqrt(5.0)) / 2.0
 

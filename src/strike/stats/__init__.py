@@ -27,9 +27,9 @@ except ImportError:
     PosInf = float("+inf")
 import itertools
 import math
+
 import numpy
 from scipy.special import ive
-
 
 #
 # ============================================================================

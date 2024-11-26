@@ -5,9 +5,8 @@ from typing import Tuple
 
 import numpy
 import torch
-from numpy import testing
-
 from greg.utilities import testtools
+from numpy import testing
 
 
 class TestTensorFormatting:

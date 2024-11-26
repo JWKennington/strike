@@ -24,16 +24,14 @@
 #
 
 
-from bisect import bisect_right
-from ligo import segments
 import math
-import numpy
 import random
+from bisect import bisect_right
 
-
-from ligo.lw import ligolw
+import numpy
+from ligo import segments
 from ligo.lw import array as ligolw_array
-
+from ligo.lw import ligolw
 
 __all__ = ["ratebin", "ratebinlist", "triggerrates"]
 

@@ -24,12 +24,13 @@
 #
 
 import warnings
+
 import matplotlib
-from matplotlib import figure
-from matplotlib.backends.backend_agg import FigureCanvasAgg as FigureCanvas
-from matplotlib import pyplot
 import numpy
 from lalburst.snglcoinc import light_travel_time
+from matplotlib import figure, pyplot
+from matplotlib.backends.backend_agg import FigureCanvasAgg as FigureCanvas
+
 from strike.plots import util as plotutil
 
 matplotlib.rcParams.update(

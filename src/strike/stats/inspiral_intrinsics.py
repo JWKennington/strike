@@ -48,7 +48,6 @@ except ImportError:
 
 from strike import stats as gstlalstats
 
-
 __all__ = ["UniformInTemplatePopulationModel", "SourcePopulationModel"]
 
 

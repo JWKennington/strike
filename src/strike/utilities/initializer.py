@@ -14,10 +14,11 @@
 # with this program; if not, write to the Free Software Foundation, Inc.,
 # 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
+import inspect
+
 # From
 # https://stackoverflow.com/questions/1389180/automatically-initialize-instance-variables
 from functools import wraps
-import inspect
 
 
 def initializer(func):
