@@ -26,27 +26,25 @@ except ImportError:
 import itertools
 import math
 import multiprocessing
-import numpy
 import random
-from scipy import interpolate
 import sys
 import time
-from tqdm import tqdm
 
-
-from ligo.lw import ligolw
+import numpy
+from lal import rate
+from ligo.lw import array as ligolw_array
+from ligo.lw import ligolw, lsctables
 from ligo.lw import param as ligolw_param
 from ligo.lw import utils as ligolw_utils
-from lal import rate
+from ligo.lw.utils import process as ligolw_process
 from ligo.segments import utils as segmentsUtils
-
+from scipy import interpolate
+from tqdm import tqdm
 
 from strike import stats as gstlalstats
-
 from strike.stats import likelihood_ratio
 
-
-LIGOLW_BASE_NAME = "greg_likelihood_ratio"
+LIGOLW_BASE_NAME = "strike_stats"
 
 #
 # =============================================================================
@@ -92,7 +90,18 @@ def binned_log_likelihood_ratio_rates_from_samples(
 
 
 class RankingStatPDF(object):
-    ligo_lw_name_suffix = "gstlal_inspiral_rankingstatpdf"
+    ligo_lw_name_suffix = "strike_rankingstatpdf"
+
+    #
+    # Default content handler for loading LnLikelihoodRatio objects from XML
+    # documents
+    #
+
+    @ligolw_array.use_in
+    @ligolw_param.use_in
+    @lsctables.use_in
+    class LIGOLWContentHandler(ligolw.LIGOLWContentHandler):
+        pass
 
     @staticmethod
     def density_estimate(lnpdf, name, kernel=rate.gaussian_window(4.0)):
@@ -192,7 +201,7 @@ class RankingStatPDF(object):
                     self.signal_lr_lnpdf,
                     self.noise_lr_lnpdf,
                     rankingstat.ln_lr_samples(
-                        rankingstat.denominator.random_params(), signal_noise_pdfs
+                        rankingstat.random_params_gen(), signal_noise_pdfs
                     ),
                     nsamples=nsamples // nthreads,
                 )
@@ -233,12 +242,12 @@ class RankingStatPDF(object):
         #
 
         self.noise_lr_lnpdf.array *= (
-            sum(rankingstat.denominator.candidate_count_model().values())
+            sum(rankingstat.candidate_count_model(noise_or_signal="noise").values())
             / self.noise_lr_lnpdf.array.sum()
         )
         self.noise_lr_lnpdf.normalize()
         self.signal_lr_lnpdf.array *= (
-            rankingstat.numerator.candidate_count_model()
+            rankingstat.candidate_count_model(noise_or_signal="signal")
             / self.signal_lr_lnpdf.array.sum()
         )
         self.signal_lr_lnpdf.normalize()
@@ -252,41 +261,14 @@ class RankingStatPDF(object):
         new.template_ids = self.template_ids
         return new
 
-    def collect_zero_lag_rates(self, connection, coinc_def_id):
-        # FIXME:  Gamma0 contains the template_id, switch to proper
-        # column when one is available
-        for ln_likelihood_ratio, template_id in connection.cursor().execute(
-            """
-SELECT
-    likelihood,
-    (SELECT
-        Gamma0
-    FROM
-        sngl_inspiral
-        JOIN coinc_event_map ON (
-            coinc_event_map.table_name == "sngl_inspiral"
-            AND coinc_event_map.event_id == sngl_inspiral.event_id
-        )
-    WHERE
-        coinc_event_map.coinc_event_id == coinc_event.coinc_event_id
-    LIMIT 1
-    )
-FROM
-    coinc_event
-WHERE
-    coinc_def_id == ?
-    AND NOT EXISTS (
-        SELECT
-            *
-        FROM
-            time_slide
-        WHERE
-            time_slide.time_slide_id == coinc_event.time_slide_id
-            AND time_slide.offset != 0
-    )
-""",
-            (coinc_def_id,),
-        ):
+    def collect_zero_lag_rates(self, database):
+
+        # FIXME : at that moment, there is no time slide table. We might revisit
+        # this later. It is likely that the mapping in get_events() needs to be
+        # modified and nothing here should change.
+        for event in database.get_events():
+            ln_likelihood_ratio = event["event"]["likelihood"]
+            template_id = event["trigger"][0]["_filter_id"]
             assert (
                 ln_likelihood_ratio is not None
             ), "null likelihood ratio encountered.  probably coincs have not\
@@ -475,7 +457,7 @@ WHERE
         )
         return self
 
-    def to_xml(self, name):
+    def to_xml(self, name=LIGOLW_BASE_NAME):
         # do not allow ourselves to be written to disk without our
         # PDFs' internal normalization metadata being up to date
         self.noise_lr_lnpdf.normalize()
@@ -500,6 +482,25 @@ WHERE
             )
         )
         return xml
+
+    @classmethod
+    def load(cls, url, verbose=False):
+        """
+        Wrapper to "do the right thing" and load a single class from a file on disk
+        """
+        xmldoc = ligolw_utils.load_url(
+            url, verbose=verbose, contenthandler=cls.LIGOLWContentHandler
+        )
+        return cls.from_xml(xmldoc, LIGOLW_BASE_NAME)
+
+    def save(self, url, process_name=None, process_params=None, verbose=False):
+        xmldoc = self.to_xml()
+        if process_name is not None and process_params is not None:
+            process = ligolw_process.register_to_xmldoc(
+                xmldoc, process_name, process_params
+            )
+            process.set_end_time_now()
+        ligolw_utils.write_url(xmldoc, url, verbose=verbose)
 
 
 #
@@ -663,6 +664,9 @@ class FAPFAR(object):
     )
 
     def assign_fapfars(self, connection):
+        # NOTE : This is not used at that moment. We might revisit this in terms
+        # of computation efficiency.
+
         # assign false-alarm probabilities and false-alarm rates
         # FIXME:  abusing false_alarm_rate column to store FAP,
         # move to a false_alarm_probability column??
@@ -712,35 +716,6 @@ SET
 #
 
 
-def gen_likelihood_control_doc(xmldoc, rankingstat, rankingstatpdf):
-    node = xmldoc.childNodes[-1]
-    assert node.tagName == ligolw.LIGO_LW.tagName
-
-    if rankingstat is not None:
-        node.appendChild(rankingstat.to_xml(LIGOLW_BASE_NAME))
-
-    if rankingstatpdf is not None:
-        node.appendChild(rankingstatpdf.to_xml(LIGOLW_BASE_NAME))
-
-    return xmldoc
-
-
-def parse_likelihood_control_doc(xmldoc):
-    try:
-        rankingstat = likelihood_ratio.LnLikelihoodRatio.from_xml(
-            xmldoc, LIGOLW_BASE_NAME
-        )
-    except ValueError:
-        rankingstat = None
-    try:
-        rankingstatpdf = RankingStatPDF.from_xml(xmldoc, LIGOLW_BASE_NAME)
-    except ValueError:
-        rankingstatpdf = None
-    if rankingstat is None and rankingstatpdf is None:
-        raise ValueError("document does not contain likelihood ratio data")
-    return rankingstat, rankingstatpdf
-
-
 def marginalize_pdf_urls(
     urls, which, ignore_missing_files=False, gstlal=False, verbose=False
 ):
@@ -752,24 +727,29 @@ def marginalize_pdf_urls(
     one or more files is missing the required component.
     """
     data = None
-    if gstlal:
-        LIGOLW_BASE_NAME = "gstlal_inspiral_likelihood"
-        from_func = "from_gstlal"
-    else:
-        from_func = "from_xml"
     for n, url in enumerate(urls, start=1):
         #
-        # load input document
+        # load input document andextract PDF objects compute weighted sum of
+        # ranking data PDFs
         #
 
-        if verbose:
-            print("%d/%d:" % (n, len(urls)), file=sys.stderr)
         try:
-            xmldoc = ligolw_utils.load_url(
-                url,
-                verbose=verbose,
-                contenthandler=likelihood_ratio.LnLikelihoodRatio.LIGOLWContentHandler,
-            )
+            if which == "LnLikelihoodRatio":
+                if data is None:
+                    data = likelihood_ratio.LnLikelihoodRatio.load(
+                        url, gstlal=gstlal, verbose=verbose
+                    )
+                else:
+                    data += likelihood_ratio.LnLikelihoodRatio.load(
+                        url, gstlal=gstlal, verbose=verbose
+                    )
+            elif which == "RankingStatPDF":
+                if data is None:
+                    data = RankingStatPDF.load(url, verbose=verbose)
+                else:
+                    data += RankingStatPDF.load(url, verbose=verbose)
+            else:
+                raise ValueError(f"invalid which ({which})")
         except IOError:
             # IOError is raised when an on-disk file is
             # missing.  urllib2.URLError is raised when a URL
@@ -783,28 +763,5 @@ def marginalize_pdf_urls(
                     file=sys.stderr,
                 )
             continue
-
-        #
-        # extract PDF objects compute weighted sum of ranking data
-        # PDFs
-        #
-
-        if which == "RankingStat":
-            if data is None:
-                data = getattr(likelihood_ratio.LnLikelihoodRatio, from_func)(
-                    xmldoc, LIGOLW_BASE_NAME
-                )
-            else:
-                data += getattr(likelihood_ratio.LnLikelihoodRatio, from_func)(
-                    xmldoc, LIGOLW_BASE_NAME
-                )
-        elif which == "RankingStatPDF":
-            if data is None:
-                data = RankingStatPDF.from_xml(xmldoc, LIGOLW_BASE_NAME)
-            else:
-                data += RankingStatPDF.from_xml(xmldoc, LIGOLW_BASE_NAME)
-        else:
-            raise ValueError(f"invalid which ({which})")
-        xmldoc.unlink()
 
     return data

@@ -29,44 +29,42 @@ try:
 except ImportError:
     # not all machines have fpconst installed
     NegInf = float("-inf")
-import os
 import itertools
+import json
+import logging
 import math
-import numpy
+import os
 import random
-from scipy import interpolate
 import sys
 import warnings
-import json
-from tqdm import tqdm
-import logging
 from collections import OrderedDict, defaultdict
 
-
-from ligo.lw import ligolw
-from ligo.lw import lsctables
+import lal
+import numpy
+from lal import rate
+from lalburst import snglcoinc
+from ligo import segments
 from ligo.lw import array as ligolw_array
+from ligo.lw import ligolw, lsctables
 from ligo.lw import param as ligolw_param
 from ligo.lw import utils as ligolw_utils
-from ligo import segments
-
-from strike.utilities.initializer import initializer
-
-from strike.stats import horizonhistory
-from strike.stats import inspiral_extrinsics
-from strike.stats import inspiral_intrinsics
-from strike.stats import trigger_rate
+from ligo.lw.utils import process as ligolw_process
+from scipy import interpolate
+from scipy.stats import binom
+from tqdm import tqdm
 
 # FIXME:  caution, this information might get organized differently later.
 # for now we just need to figure out where the gstlal-inspiral directory in
 # share/ is.  don't write anything that assumes that this module will
 # continue to define any of these symbols
 from strike import paths as strike_config_paths
-
-import lal
-from lal import rate
-from lalburst import snglcoinc
-
+from strike.stats import (
+    horizonhistory,
+    inspiral_extrinsics,
+    inspiral_intrinsics,
+    trigger_rate,
+)
+from strike.utilities.initializer import initializer
 
 __all__ = [
     "PFactor",
@@ -83,7 +81,7 @@ __all__ = [
 # ratio. Units are Mpc
 TYPICAL_HORIZON_DISTANCE = 150.0
 
-LIGOLW_BASE_NAME = "greg_likelihood_ratio"
+LIGOLW_BASE_NAME = "strike_stats"
 
 
 # utility function to make an idq interpolator from an h5 file
@@ -161,9 +159,9 @@ class PFactor(object):
                 "not enough instruments (%s) to satisfy min_instruments=%d"
                 % (", ".join(sorted(instruments)), min_instruments)
             )
-        if self.template_ids is not None and type(self.template_ids) != frozenset:
+        if self.template_ids is not None and type(self.template_ids) is not frozenset:
             self.template_ids = frozenset(self.template_ids)
-        if type(self.instruments) != frozenset:
+        if type(self.instruments) is not frozenset:
             self.instruments = frozenset(self.instruments)
 
         # FIXME : revisit the need of CoincRates module class initialize a
@@ -198,7 +196,7 @@ class PFactor(object):
         self.random_uniform = random.uniform
         self.random_power = numpy.random.power
 
-    def finish(self):
+    def finish(self, **kwargs):
         pass
 
     def __iadd__(self, other):
@@ -461,7 +459,9 @@ class P_of_Template(PFactor):
     def train_noise(self, event_list):
         template_ids = {event.template_id for event in event_list}
         if not template_ids.issubset(self.template_ids):
-            raise ValueError(f"event from wrong template. Offending template ids: {template_ids - self.template_ids}")
+            raise ValueError(
+                f"event from wrong template. Offending template ids: {template_ids - self.template_ids}"
+            )
         for event in event_list:
             self.counts_by_template_id[event.template_id] += 1
 
@@ -472,7 +472,7 @@ class P_of_Template(PFactor):
         new = type(self)(**(new.__dict__))
         return new
 
-    def finish(self):
+    def finish(self, **kwargs):
         lnP_template_noise = {k: v + 1 for k, v in self.counts_by_template_id.items()}
         _norm = sum(lnP_template_noise.values())
         self.lnP_template_noise = {
@@ -633,10 +633,15 @@ class P_of_tref_given_Template(PFactor):
 
     def draw_random_param(self, **kwargs):
         out = kwargs.copy()
-        assert "horizons" not in out and "t_ref" not in out and "segments" not in out
+        assert (
+            "horizons" not in out
+            and "t_ref" not in out
+            and "segments" not in out
+            and "triggers_per_sec" not in out
+        )
         # FIXME : currently ifo combo is assumed to be fixed for simplicity but
         # needs to be fixed in the future.
-        out["t_ref"] = self.t_and_rate_gen()
+        out["t_ref"], rates, _ = self.t_and_rate_gen()
         # FIXME! Don't hard code 10s. We need to store template durations by ID
         # in the dist stats files.
         # FIXME : technically, trigger time should be different detector by
@@ -644,7 +649,8 @@ class P_of_tref_given_Template(PFactor):
         # difference in horizon distance
         out["segments"] = {
             instrument: segments.segment(out["t_ref"] - 10.0, out["t_ref"])
-            for instrument in self.instruments
+            for instrument in rates
+            # for instrument, rate in rates.items() if rate > 0
         }
         out["horizons"] = self.local_mean_horizon_distance(
             out["segments"], template_id=out["template_id"]
@@ -851,9 +857,13 @@ class P_of_ifos_given_tref(PFactor):
         assert "instruments" not in out
         # FIXME : currently ifo combo is assumed to be fixed for simplicity but
         # needs to be fixed in the future.
-        out["instruments"] = self.instruments
-        k = self.random_randint(self.min_instruments, len(self.instruments))
-        out["instruments"] = frozenset(self.random_sample(self.instruments, k))
+        on_instruments = tuple(
+            instrument
+            for instrument, triggerrate in out["triggers_per_sec"].items()
+            if triggerrate > 0
+        )
+        k = self.random_randint(self.min_instruments, len(on_instruments))
+        out["instruments"] = frozenset(self.random_sample(on_instruments, k))
         return out
 
     def setup_paramgen(self):
@@ -870,7 +880,7 @@ class P_of_ifos_given_tref(PFactor):
         new = type(self)(**(new.__dict__))
         return new
 
-    def finish(self):
+    def finish(self, **kwargs):
         self.p_of_ifos[
             (
                 "H1",
@@ -1126,7 +1136,7 @@ class P_of_dt_dphi_given_tref_Template(PFactor):
         new = type(self)(**(new.__dict__))
         return new
 
-    def finish(self):
+    def finish(self, **kwargs):
         if not self.time_phase_snr:
             if self.dtdphi_file is not None:
                 self.time_phase_snr = inspiral_extrinsics.TimePhaseSNR.from_hdf5(
@@ -1153,8 +1163,8 @@ class P_of_dt_dphi_given_tref_Template(PFactor):
         verbose=False,
         **kwargs,
     ):
-        from strike.plots import stats as plotstats
         from strike import utilities as strikeutils
+        from strike.plots import stats as plotstats
 
         assert (
             "horizons" in kwargs
@@ -1239,7 +1249,7 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
     #
     # range of SNRs covered by this object
     #
-    snr_min = 4.0
+    snr_min = 1e-5
     snr_max = 300
     netsnr_max = 1000
     chi2_over_snr2_min = 1e-5
@@ -1433,7 +1443,7 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
             setattr(
                 self,
                 f"lnpdfs_{signal_noise_zerolag}_interps",
-                self.mkinterps(self.snr_chisq_lnpdf_signal),
+                self.mkinterps(lnpdfs_self),
             )
 
         for chi_type in ("chi", "combochi"):
@@ -1457,7 +1467,9 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
         # denominator.
         template_ids = {event.template_id for event in event_list}
         if not template_ids.issubset(self.template_ids):
-            raise ValueError(f"event from wrong template. Offending template ids: {template_ids - self.template_ids}")
+            raise ValueError(
+                f"event from wrong template. Offending template ids: {template_ids - self.template_ids}"
+            )
         # ignore events below threshold.  the trigger generation
         # mechanism now produces sub-threshold triggers to
         # facilitate the construction of sky maps in the online
@@ -1486,7 +1498,9 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
 
         # check that all the events provided correspond to the same ifo
         ifo_list = [event.ifo for event in event_list]
-        assert len(set(ifo_list)) == 1, "events corresponding to multiple ifos provided to train_noise"
+        assert (
+            len(set(ifo_list)) == 1
+        ), "events corresponding to multiple ifos provided to train_noise"
         ifo = ifo_list[0]
 
         # track counts in time-dependent manner at given granularity
@@ -1498,17 +1512,27 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
         for chi_type in ("chi", "combochi"):
             key = f"{event.ifo}_snr_{chi_type}"
             binning = getattr(self, f"snr_{chi_type}_binning")
-            bins = numpy.array([_bin.boundaries for _bin in binning], dtype = 'object')
+            bins = numpy.array([_bin.boundaries for _bin in binning], dtype="object")
             ct_temp = getattr(self, f"count_tracker_{chi_type}_temp")
 
-            noise_events = [(event.snr, getattr(event, f"{chi_type}sq")/event.snr**2.0) for event in event_list_above_snr_min]
-            self.snr_chisq_lnpdf_noise[key].array += numpy.histogramdd(numpy.array(noise_events), bins = bins)[0]
+            noise_events = [
+                (event.snr, getattr(event, f"{chi_type}sq") / event.snr**2.0)
+                for event in event_list_above_snr_min
+            ]
+            self.snr_chisq_lnpdf_noise[key].array += numpy.histogramdd(
+                numpy.array(noise_events), bins=bins
+            )[0]
 
             # arrange events in a form suitable for the count tracker
             ct_events = {}
             for event in event_list_above_snr_min:
-                if event.snr >= 6 and (getattr(event, f"{chi_type}sq") / event.snr**2.0) <= 4e-2:
-                    ct_events.setdefault(self.time_key(int(event.end)), []).append((event.snr, getattr(event, f"{chi_type}sq") / event.snr**2.0))
+                if (
+                    event.snr >= 6
+                    and (getattr(event, f"{chi_type}sq") / event.snr**2.0) <= 4e-2
+                ):
+                    ct_events.setdefault(self.time_key(int(event.end)), []).append(
+                        (event.snr, getattr(event, f"{chi_type}sq") / event.snr**2.0)
+                    )
 
             for _time_key, events in ct_events.items():
                 # find indices for the count tracker events
@@ -1516,13 +1540,21 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
                 # binning[snr, chisq/snr**2], but always returns an index greater by 1
                 # numpy.digitize also requires the calculation is each dimension
                 # to be done separately
-                indices_snr = numpy.digitize(numpy.array(events)[:,0], bins = bins[0]) - 1
-                indices_chisq = numpy.digitize(numpy.array(events)[:,1], bins = bins[1]) - 1
+                indices_snr = (
+                    numpy.digitize(numpy.array(events)[:, 0], bins=bins[0]) - 1
+                )
+                indices_chisq = (
+                    numpy.digitize(numpy.array(events)[:, 1], bins=bins[1]) - 1
+                )
 
                 # add them to the count tracker
-                counts = numpy.ravel_multi_index([indices_snr, indices_chisq], binning.shape)
+                counts = numpy.ravel_multi_index(
+                    [indices_snr, indices_chisq], binning.shape
+                )
                 if _time_key in ct_temp[ifo]:
-                    ct_temp[ifo][_time_key] = numpy.concatenate((ct_temp[ifo][_time_key], counts))
+                    ct_temp[ifo][_time_key] = numpy.concatenate(
+                        (ct_temp[ifo][_time_key], counts)
+                    )
                 else:
                     ct_temp[ifo][_time_key] = counts
                 while len(ct_temp[ifo]) > num_keys:
@@ -1613,7 +1645,7 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
         new = type(self)(**(new.__dict__))
         return new
 
-    def finish(self, zerolag=False):
+    def finish(self, add_zerolag=False, **kwargs):
         #
         # add a prior in the SNR-chisq histogram. This won't be run more than once.
         #
@@ -1623,13 +1655,16 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
         chisq_kernel_width = 0.08
         sigma = 10.0
         self.remove_counts(self.remove_counts_times)
-        histograms = ["signal", "noise"]
-        if zerolag:
-            histograms += ["zerolag"]
-        for signal_or_noise in histograms:
-            snr_chisq_lnpdfs = getattr(self, f"snr_chisq_lnpdf_{signal_or_noise}")
+        for which in ["signal", "noise", "zerolag"]:
+            snr_chisq_lnpdfs = getattr(self, f"snr_chisq_lnpdf_{which}")
             for key, lnpdf in snr_chisq_lnpdfs.items():
-                if signal_or_noise != "signal":
+                if which != "signal":
+                    #
+                    # add zerolag counts if necessary
+                    #
+                    if add_zerolag and which == "noise":
+                        lnpdf += self.snr_chisq_lnpdf_zerolag[key]
+
                     # construct the density estimation kernel.  be
                     # extremely conservative and assume only 1 in 10
                     # samples are independent, but assume there are
@@ -1679,13 +1714,15 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
                 # zero everything below the SNR cut-off.  need to
                 # do the slicing ourselves to avoid zeroing the
                 # at-threshold bin
-                lnpdf.array[: lnpdf.bins[0][self.snr_min], :] = 0.0
+                # FIXME : revisit ATanLn binning so this extra care at
+                # boundaries won't be necessary.
+                lnpdf.array[: lnpdf.bins[0][self.snr_min] - 1, :] = 0.0
 
                 # normalize what remains
                 lnpdf.normalize()
             setattr(
                 self,
-                f"lnpdfs_{signal_or_noise}_interps",
+                f"lnpdfs_{which}_interps",
                 self.mkinterps(snr_chisq_lnpdfs),
             )
 
@@ -1711,22 +1748,26 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
 
     def create_plots(
         self,
-        save=False,
-        savedir="",
+        savedir=None,
         seg=(0, 0),
         output_format="png",
         verbose=False,
         **kwargs,
     ):
-        from strike.plots import stats as plotstats
         from strike import utilities as strikeutils
+        from strike.plots import stats as plotstats
 
         figs_dict = {}
         for snr_chi_type in ("background_pdf", "injection_pdf", "LR"):
             for instrument in self.instruments:
                 for chi_type in ("chi", "combochi"):
                     combochisq = True if chi_type == "combochi" else False
-                    if "snrs" in kwargs and instrument in kwargs["snrs"]:
+                    if (
+                        "snrs" in kwargs
+                        and instrument in kwargs["snrs"]
+                        and f"{chi_type}2s_over_snr2s" in kwargs
+                        and instrument in kwargs[f"{chi_type}2s_over_snr2s"]
+                    ):
                         snr = kwargs["snrs"][instrument]
                         chisq = kwargs[f"{chi_type}2s_over_snr2s"][instrument] * snr**2
                     else:
@@ -1744,12 +1785,24 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
                     )
                     filename = f"PLOT_SNR{chi_type.upper()}2_{snr_chi_type.upper()}"  # noqa: E501
                     plotname = strikeutils.T050017_filename(
-                        instrument, filename, seg, output_format, path=savedir
+                        instrument,
+                        filename,
+                        seg,
+                        output_format,
+                        path="" if savedir is None else savedir,
                     )
                     figs_dict[plotname] = fig
-                    if verbose:
+                    if fig is None:
+                        if verbose:
+                            print(
+                                "Failing to generate plot: %s" % filename,
+                                file=sys.stderr,
+                            )
+                        continue
+                    elif verbose:
                         print(f"Generating {plotname} ...")
-                    if save:
+
+                    if savedir is not None:
                         fig.savefig(plotname)
                         if verbose:
                             print(f"Saving {plotname} ...")
@@ -1937,7 +1990,11 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
         # This adds a faint power law that falls off faster than GWs
         # but not exponential (to avoid numerical errors). It has
         # approximately the same value at SNR 8 as does exp(-8**2 / 2.)
-        psnr = snr**-15
+        # NOTE : experiment a modified prior by the survival probability through peak finding during filtering
+        k = 0
+        n = 400
+        psnr = binom.pmf(k, n, numpy.exp(-(snr**2) / 2.0)) * snr**-15
+        # psnr = snr**-5
         psnr = numpy.outer(psnr, numpy.ones(len(rcoss)))
         vol = numpy.outer(dsnr, drcoss)
         # arr[snrindices, rcossindices] = psnr
@@ -1992,7 +2049,10 @@ class P_of_phiref_given_SNR_chisq_tref_dt_dphi_Template(PFactor):
         return out
 
     def __iadd__(self, other):
-        super(P_of_phiref_given_SNR_chisq_tref_dt_dphi_Template, self).__iadd__(other)
+        self = super(P_of_phiref_given_SNR_chisq_tref_dt_dphi_Template, self).__iadd__(
+            other
+        )
+        return self
 
     def copy(self):
         new = super(P_of_phiref_given_SNR_chisq_tref_dt_dphi_Template, self).copy()
@@ -2091,10 +2151,10 @@ class LnLRDensityCL(object):
     # @property
     # def horizon_factors(self):
     #     return self.numerator.horizon_factors
-    #
-    # @property
-    # def segmentlists(self):
-    #     return self.denominator.segmentlists
+
+    @property
+    def segmentlists(self):
+        return self.terms["P_of_tref_Dh"].triggerrates.segmentlistdict()
 
     def train_noise(self, event_list):
         for term in self.terms.values():
@@ -2113,10 +2173,10 @@ class LnLRDensityCL(object):
             figs_dict.update(term.create_plots(**kwargs))
         return figs_dict
 
-    def finish(self):
+    def finish(self, **kwargs):
         for term in self.terms.values():
             try:
-                term.finish()
+                term.finish(**kwargs)
             except NotImplementedError:
                 pass
 
@@ -2128,13 +2188,13 @@ class LnLRDensityCL(object):
         kwargs = {}
         for term in self.terms.values():
             kwargs.update(term.draw_random_param(**kwargs))
-        return kwargs, self.denominator(**kwargs)["total"]
+        return (), kwargs, self.denominator(**kwargs)
 
     def random_signal_params(self):
         kwargs = {}
         for term in self.terms.values():
             kwargs.update(term.draw_random_param(**kwargs))
-        return kwargs, self.numerator(**kwargs)["total"]
+        return (), kwargs, self.numerator(**kwargs)
 
     def random_params_gen(self, signal_or_noise="noise"):
         self.setup_paramgen()
@@ -2142,19 +2202,19 @@ class LnLRDensityCL(object):
         while 1:
             yield getattr(self, f"random_{signal_or_noise}_params")()
 
-    def denominator(self, **kwargs):
+    def denominator(self, terms_dict=False, **kwargs):
         lnPs = {}
         for term in self.terms:
             lnPs[term] = self.terms[term].lnp_noise(**kwargs)
         lnPs["total"] = sum(lnPs.values())
-        return lnPs
+        return lnPs if terms_dict else lnPs["total"]
 
-    def numerator(self, **kwargs):
+    def numerator(self, terms_dict=False, **kwargs):
         lnPs = {}
         for term in self.terms:
             lnPs[term] = self.terms[term].lnp_signal(**kwargs)
         lnPs["total"] = sum(lnPs.values())
-        return lnPs
+        return lnPs if terms_dict else lnPs["total"]
 
     def to_xml(self, name=LIGOLW_BASE_NAME):
         xml = ligolw.LIGO_LW({"Name": f"{self.ligo_lw_default_name}:{name}"})
@@ -2248,10 +2308,10 @@ def kwarggen(
 
 
 class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
-    ligo_lw_name_suffix = "greg_rankingstat"
+    ligo_lw_name_suffix = "strike_rankingstat"
 
     #
-    # Default content handler for loading RankingStat objects from XML
+    # Default content handler for loading LnLikelihoodRatio objects from XML
     # documents
     #
 
@@ -2303,12 +2363,14 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
         rate reduction that does not negatively impact the search
         sensitivity.
         """
+        # FIXME : disabled this for now as there is no explicit SNR threshold on
+        # trigger generation. We will revisit this later.
         # network SNR cut
-        if sum(snr**2.0 for snr in snrs.values()) < self.network_snrsq_threshold:
-            return True
+        # if sum(snr**2.0 for snr in snrs.values()) < self.network_snrsq_threshold:
+        #     return True
         return False
 
-    def __call__(self, **kwargs):
+    def __call__(self, terms_dict=False, **kwargs):
         """
         Evaluate the ranking statistic.
         """
@@ -2334,14 +2396,14 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
                     for key1, val1 in lnPs.items()
                 )
             )
-            return lnPs
+            return lnPs if terms_dict else lnPs["LR"]["total"]
 
         # full ln L ranking stat.  we define the ranking statistic
         # to be the largest ln L from all allowed subsets of
         # triggers. Maximizes over higher than double IFO combos.
         # LnLRDensityCL doesn't have a call method, so this resolves correctly.
-        lnPs["numerator"] = self.numerator(**kwargs)
-        lnPs["denominator"] = self.denominator(**kwargs)
+        lnPs["numerator"] = self.numerator(terms_dict=True, **kwargs)
+        lnPs["denominator"] = self.denominator(terms_dict=True, **kwargs)
         lnPs["LR"] = {
             term: lnPs["numerator"][term] - lnPs["denominator"][term]
             for term in lnPs["numerator"]
@@ -2349,10 +2411,14 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
         lnPs["singles_penalty"] = 0.0 if len(kwargs["snrs"]) > 1 else -13.0
         lnPs["LR"]["total"] += lnPs["singles_penalty"]
         logger = logging.getLogger("LR_components")
+        logger.debug("Trigger parameters")
+        logger.debug(", ".join(key + ":" + str(val) for key, val in kwargs.items()))
+        logger.debug("LR terms")
         logger.debug("\n".join(key + ":" + str(val) for key, val in lnPs.items()))
-        return lnPs
+        logger.debug("\n")
+        return lnPs if terms_dict else lnPs["LR"]["total"]
 
-    def kwargs_from_triggers(self, events, offsetvector):
+    def kwargs_from_triggers(self, triggers, offsetvector):
         """
         Constructs the key-word arguments to be passed to
         .__call__() from a sequence of single-detector triggers
@@ -2367,15 +2433,17 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
         # already been mixed into the kwargs.
         #
 
-        events = tuple(event for event in events if event.snr >= self.snr_min)
+        triggers = tuple(
+            trigger for trigger in triggers if trigger["snr"] >= self.snr_min
+        )
         assert (
-            len(events) >= self.min_instruments
+            len(triggers) >= self.min_instruments
         ), """
             coincidence engine failed to respect minimum instrument count
             requirement for candidates:  found candidate with %d < %d
             instruments
             """ % (
-            len(events),
+            len(triggers),
             self.min_instruments,
         )
 
@@ -2405,17 +2473,19 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
         # is the same for all instruments.
         #
 
-        reference = min(events, key=lambda event: event.ifo)
-        ref_end, ref_offset = reference.end, offsetvector[reference.ifo]
-        ref_phi = reference.coa_phase
-        template_id = reference.template_id
+        reference = min(triggers, key=lambda trigger: trigger["ifo"])
+        ref_end, ref_offset = reference["time"], offsetvector[reference["ifo"]]
+        ref_phi = reference["phase"]
+        template_id = reference["_filter_id"]
         if template_id not in self.template_ids:
             raise ValueError(
                 "event IDs %s are from the wrong template"
-                % ", ".join(sorted(str(event.event_id) for event in events))
+                % ", ".join(
+                    sorted(str(trigger["__trigger_id"]) for trigger in triggers)
+                )
             )
         # segment spanned by reference event
-        seg = segments.segment(ref_end - reference.template_duration, ref_end)
+        seg = segments.segment(reference["epoch_start"], reference["epoch_end"])
         # initially populate segs dictionary shifting reference
         # instrument's segment according to offset vectors
         segs = dict(
@@ -2426,10 +2496,10 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
         # intervals
         segs.update(
             (
-                event.ifo,
-                segments.segment(event.end - event.template_duration, event.end),
+                trigger["ifo"],
+                segments.segment(trigger["epoch_start"], trigger["epoch_end"]),
             )
-            for event in events
+            for trigger in triggers
         )
 
         triggers_per_second_per_template = self.compute_triggers_per_sec(segments=segs)
@@ -2440,20 +2510,25 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
             horizons=self.terms["P_of_tref_Dh"].local_mean_horizon_distance(
                 segs, template_id=template_id
             ),
-            instruments=frozenset(event.ifo for event in events),
-            snrs=dict((event.ifo, event.snr) for event in events),
+            instruments=frozenset(trigger["ifo"] for trigger in triggers),
+            snrs=dict((trigger["ifo"], trigger["snr"]) for trigger in triggers),
             chi2s_over_snr2s=dict(
-                (event.ifo, event.chisq / event.snr**2.0) for event in events
+                (trigger["ifo"], trigger["chisq"] / trigger["snr"] ** 2.0)
+                for trigger in triggers
             ),
             phi_ref=ref_phi,
-            dphi=dict((event.ifo, event.coa_phase - ref_phi) for event in events),
+            dphi=dict(
+                (trigger["ifo"], trigger["phase"] - ref_phi) for trigger in triggers
+            ),
             t_ref=ref_end + ref_offset,
             dt=dict(
                 (
-                    event.ifo,
-                    float(event.end - ref_end) + offsetvector[event.ifo] - ref_offset,
+                    trigger["ifo"],
+                    float(trigger["time"] - ref_end)
+                    + offsetvector[trigger["ifo"]]
+                    - ref_offset,
                 )
-                for event in events
+                for trigger in triggers
             ),
             template_id=template_id,
             triggers_per_sec=triggers_per_second_per_template,
@@ -2468,22 +2543,22 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
         """
         return self.fast_path_cut(**self.kwargs_from_triggers(events, offsetvector))
 
-    def ln_lr_from_triggers(self, events, offsetvector):
+    def ln_lr_from_triggers(self, triggers, offsetvector):
         """
         Evaluate the ranking statistic for a sequence of
         single-detector triggers constituting a coincident
         candidate collected with the given offset vector.
         """
         try:
-            return self(**self.kwargs_from_triggers(events, offsetvector))["LR"][
-                "total"
-            ]
+            return self(**self.kwargs_from_triggers(triggers, offsetvector))
         except (ValueError, AssertionError) as e:
             raise type(e)(
                 "%s: event IDs %s, offsets %s"
                 % (
                     str(e),
-                    ", ".join(sorted(str(event.event_id) for event in events)),
+                    ", ".join(
+                        sorted(str(trigger["__trigger_id"]) for trigger in triggers)
+                    ),
                     str(offsetvector),
                 )
             )
@@ -2506,6 +2581,60 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
                 )
             ).density / len(self.template_ids)
         return triggers_per_second_per_template
+
+    def candidate_count_model(self, noise_or_signal, rate=1000.0):
+
+        if noise_or_signal == "signal":
+            """
+            Compute and return a prediction for the total number of
+            above-threshold signal candidates expected.  The rate
+            parameter sets the nominal signal rate in units of Gpc^-3
+            a^-1.
+            """
+            # FIXME:  this needs to understand a mass distribution
+            # model and what part of the mass space this numerator PDF
+            # is for
+            seg = (self.horizon_history.minkey(), self.horizon_history.maxkey())
+            V_times_t = self.horizon_history.functional_integral(
+                seg,
+                lambda horizons: sorted(horizons.values())[-self.min_instruments]
+                ** 3.0,
+            )
+            # Mpc**3 --> Gpc**3, seconds --> years
+            V_times_t *= 1e-9 / (86400.0 * 365.25)
+            return V_times_t * rate * len(self.template_ids)
+
+        elif noise_or_signal == "noise":
+            """
+            Compute and return a prediction for the total number of
+            noise candidates expected for each instrument
+            combination.
+            """
+            # assumes the trigger rate is uniformly distributed among
+            # the templates and uniform in live time, calculates
+            # coincidence rate assuming template exact-match
+            # coincidence is required, then multiplies by the template
+            # count to get total coincidence rate.
+            return dict(
+                (instruments, count * len(self.template_ids))
+                for instruments, count in self.terms["P_of_tref_Dh"]
+                .coinc_rates.marginalized_strict_coinc_counts(
+                    self.segmentlists,
+                    **dict(
+                        (instrument, rate / len(self.template_ids))
+                        for instrument, rate in self.terms[
+                            "P_of_tref_Dh"
+                        ].triggerrates.densities.items()
+                    ),
+                )
+                .items()
+            )
+
+        else:
+            ValueError(
+                'Incompatible noise_or_signal=%s, choose "noise" or "signal"'
+                % noise_or_signal
+            )
 
     def is_healthy(self, verbose=False):
         # do we believe the PDFs are sufficiently well-defined to
@@ -2664,16 +2793,18 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
             )
             return cls.from_xml(xmldoc, LIGOLW_BASE_NAME)
 
-    def save(self, url, process=None, verbose=False):
+    def save(self, url, process_name=None, process_params=None, verbose=False):
         xmldoc = self.to_xml()
-        if process is not None:
+        if process_name is not None and process_params is not None:
+            process = ligolw_process.register_to_xmldoc(
+                xmldoc, process_name, process_params
+            )
             process.set_end_time_now()
         ligolw_utils.write_url(xmldoc, url, verbose=verbose)
 
     @classmethod
     def fake(cls, instruments):
-        from strike.stats import horizonhistory
-        from strike.stats import trigger_rate
+        from strike.stats import horizonhistory, trigger_rate
 
         template_ids_fake = tuple(template_id for template_id in range(1, 100))
         instruments_fake = frozenset(tuple(instruments))
