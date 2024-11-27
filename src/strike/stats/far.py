@@ -39,10 +39,9 @@ from ligo.lw import utils as ligolw_utils
 from ligo.lw.utils import process as ligolw_process
 from ligo.segments import utils as segmentsUtils
 from scipy import interpolate
-from tqdm import tqdm
-
 from strike import stats as gstlalstats
 from strike.stats import likelihood_ratio
+from tqdm import tqdm
 
 LIGOLW_BASE_NAME = "strike_stats"
 
@@ -191,35 +190,53 @@ class RankingStatPDF(object):
 
         nthreads = int(nthreads)
         assert nthreads >= 1
-        threads = []
-        for i in range(nthreads):
-            assert nsamples // nthreads >= 1
-            q = multiprocessing.SimpleQueue()
-            p = multiprocessing.Process(
-                target=lambda: self.binned_log_likelihood_ratio_rates_from_samples_wrapper(  # noqa : E501
-                    q,
-                    self.signal_lr_lnpdf,
-                    self.noise_lr_lnpdf,
-                    rankingstat.ln_lr_samples(
-                        rankingstat.random_params_gen(), signal_noise_pdfs
-                    ),
-                    nsamples=nsamples // nthreads,
+        if nthreads > 1:
+            threads = []
+            for i in range(nthreads):
+                assert nsamples // nthreads >= 1
+                q = multiprocessing.SimpleQueue()
+                p = multiprocessing.Process(
+                    target=lambda: self.binned_log_likelihood_ratio_rates_from_samples_wrapper(  # noqa : E501
+                        q,
+                        self.signal_lr_lnpdf,
+                        self.noise_lr_lnpdf,
+                        rankingstat.ln_lr_samples(
+                            rankingstat.random_params_gen(), signal_noise_pdfs
+                        ),
+                        nsamples=nsamples // nthreads,
+                    )
                 )
+                p.start()
+                threads.append((p, q))
+                nsamples -= nsamples // nthreads
+                nthreads -= 1
+                # sleep a bit to help random number seeds change
+                time.sleep(1.5)
+            while threads:
+                p, q = threads.pop(0)
+                signal_counts, noise_counts = q.get()
+                self.signal_lr_lnpdf.array += signal_counts
+                self.noise_lr_lnpdf.array += noise_counts
+                p.join()
+                if p.exitcode:
+                    raise Exception("sampling thread failed")
+        else:
+            import queue
+
+            q = queue.Queue()
+            self.binned_log_likelihood_ratio_rates_from_samples_wrapper(  # noqa : E501
+                q,
+                self.signal_lr_lnpdf,
+                self.noise_lr_lnpdf,
+                rankingstat.ln_lr_samples(
+                    rankingstat.random_params_gen(), signal_noise_pdfs
+                ),
+                nsamples=nsamples,
             )
-            p.start()
-            threads.append((p, q))
-            nsamples -= nsamples // nthreads
-            nthreads -= 1
-            # sleep a bit to help random number seeds change
-            time.sleep(1.5)
-        while threads:
-            p, q = threads.pop(0)
             signal_counts, noise_counts = q.get()
             self.signal_lr_lnpdf.array += signal_counts
             self.noise_lr_lnpdf.array += noise_counts
-            p.join()
-            if p.exitcode:
-                raise Exception("sampling thread failed")
+
         if verbose:
             print("done computing ranking statistic PDFs", file=sys.stderr)
 
