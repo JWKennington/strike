@@ -642,6 +642,10 @@ class P_of_tref_given_Template(PFactor):
         # FIXME : currently ifo combo is assumed to be fixed for simplicity but
         # needs to be fixed in the future.
         out["t_ref"], rates, _ = self.t_and_rate_gen()
+        if len([rate for rate in rates.values() if rate > 0]) < self.min_instruments:
+            raise ValueError(
+                f"The number of instrument with nonzero trigger rate at the time of a drawn trigger ({out['t_ref']}) is less than min_instrument={self.min_instruments}"
+            )
         # FIXME! Don't hard code 10s. We need to store template durations by ID
         # in the dist stats files.
         # FIXME : technically, trigger time should be different detector by
@@ -650,7 +654,6 @@ class P_of_tref_given_Template(PFactor):
         out["segments"] = {
             instrument: segments.segment(out["t_ref"] - 10.0, out["t_ref"])
             for instrument in rates
-            # for instrument, rate in rates.items() if rate > 0
         }
         out["horizons"] = self.local_mean_horizon_distance(
             out["segments"], template_id=out["template_id"]
@@ -2200,7 +2203,13 @@ class LnLRDensityCL(object):
         self.setup_paramgen()
         self.finish()
         while 1:
-            yield getattr(self, f"random_{signal_or_noise}_params")()
+            # FIXME : this error handling with ValueError might let the sampling
+            # slently continue depite potential critical ValueError during
+            # sampling or LR evaluation. Come up with a better error handling.
+            try:
+                yield getattr(self, f"random_{signal_or_noise}_params")()
+            except ValueError:
+                continue
 
     def denominator(self, terms_dict=False, **kwargs):
         lnPs = {}
