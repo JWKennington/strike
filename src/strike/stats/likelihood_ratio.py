@@ -2268,7 +2268,7 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
                 kwargs[term] = term_cls(**(self.__dict__))
         super().__init__(**kwargs)
 
-    def fast_path_cut(self, snrs, **kwargs):
+    def fast_path_cut(self, snrs, chi2s_over_snr2s, **kwargs):
         """
         Return True if the candidate described by kwargs should be
         cut, False otherwise.  Used to fast-path out of the full
@@ -2282,27 +2282,31 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
         rate reduction that does not negatively impact the search
         sensitivity.
         """
-        # FIXME : disabled this for now as there is no explicit SNR threshold on
-        # trigger generation. We will revisit this later.
-        # network SNR cut
-        # if sum(snr**2.0 for snr in snrs.values()) < self.network_snrsq_threshold:
-        #     return True
-        return False
+        if len(snrs) < self.min_instruments:
+            # remove triggers whose ifos are less than min_instrument requirement
+            return True
+        elif sum(snr**2.0 for snr in snrs.values()) < self.network_snrsq_threshold:
+            # network SNR cut
+            return True
+        elif (
+            any(snr > self.terms["P_of_SNR_chisq"].snr_max for snr in snrs.values())
+            or any(
+                chi2_over_snr2 < self.terms["P_of_SNR_chisq"].chi2_over_snr2_min
+                for chi2_over_snr2 in chi2s_over_snr2s.values()
+            )
+            or any(
+                chi2_over_snr2 > self.terms["P_of_SNR_chisq"].chi2_over_snr2_max
+                for chi2_over_snr2 in chi2s_over_snr2s.values()
+            )
+        ):
+            # check if the given trigger is outside of SNR-chisq boundaries.
+            return True
 
     def __call__(self, terms_dict=False, **kwargs):
         """
         Evaluate the ranking statistic.
         """
-        # ranking statistic is only defined for SNRs at or above
-        # the threshold.  modern gstlal_inspiral generates
-        # sub-threshold triggers for Bayestar and we need to be
-        # certain they don't leak into here.
-        assert all(
-            snr >= self.terms["P_of_SNR_chisq"].snr_min
-            for snr in kwargs["snrs"].values()
-        )
         lnPs = {}
-
         # fast-path cut
         if self.fast_path_cut(**kwargs):
             lnPs["LR"] = {"total": NegInf}
@@ -2316,6 +2320,15 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
                 )
             )
             return lnPs if terms_dict else lnPs["LR"]["total"]
+
+        # ranking statistic is only defined for SNRs at or above
+        # the threshold. Now that sgnl-inspiral generates
+        # sub-threshold triggers and we need to be
+        # certain they don't leak into here.
+        assert all(
+            snr >= self.terms["P_of_SNR_chisq"].snr_min
+            for snr in kwargs["snrs"].values()
+        )
 
         # full ln L ranking stat.  we define the ranking statistic
         # to be the largest ln L from all allowed subsets of
@@ -2355,16 +2368,19 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
         triggers = tuple(
             trigger for trigger in triggers if trigger["snr"] >= self.snr_min
         )
-        assert (
-            len(triggers) >= self.min_instruments
-        ), """
-            coincidence engine failed to respect minimum instrument count
-            requirement for candidates:  found candidate with %d < %d
-            instruments
-            """ % (
-            len(triggers),
-            self.min_instruments,
-        )
+
+        # return ad-hoc kwargs in the case where ifos above the SNR threshold is
+        # less than the min_instrument requirement so that fast_path_cut will be
+        # applied during .__call__()
+        if len(triggers) < self.min_instruments:
+            return dict(
+                instruments=frozenset(trigger["ifo"] for trigger in triggers),
+                snrs=dict((trigger["ifo"], trigger["snr"]) for trigger in triggers),
+                chi2s_over_snr2s=dict(
+                    (trigger["ifo"], trigger["chisq"] / trigger["snr"] ** 2.0)
+                    for trigger in triggers
+                ),
+            )
 
         #
         # pick a random, but reproducible, trigger to provide a
