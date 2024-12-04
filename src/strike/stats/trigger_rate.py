@@ -399,9 +399,9 @@ class ratebinlist(segments.segmentlist):
         def andgen(self, other):
             self_next = iter(self).__next__
             other_next = iter(other).__next__
-            self_seg = self_next()
-            other_seg = other_next()
             try:
+                self_seg = self_next()
+                other_seg = other_next()
                 while 1:
                     while self_seg[1] <= other_seg[0]:
                         self_seg = self_next()
@@ -414,7 +414,7 @@ class ratebinlist(segments.segmentlist):
                         else:
                             self_seg = self_next()
             except StopIteration:
-                pass
+                return
 
         i = bisect_right(self, other[0][0])
         self[:] = andgen(
