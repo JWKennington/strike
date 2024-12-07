@@ -1279,15 +1279,28 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
     @initializer
     def __init__(
         self,
-        snr_chisq_lnpdf_noise: dict = {},
-        snr_chisq_lnpdf_signal: dict = {},
-        snr_chisq_lnpdf_zerolag: dict = {},
-        count_tracker_chi=defaultdict(dict),
-        count_tracker_combochi=defaultdict(dict),
-        remove_counts_times=[],
+        snr_chisq_lnpdf_noise: dict = None,
+        snr_chisq_lnpdf_signal: dict = None,
+        snr_chisq_lnpdf_zerolag: dict = None,
+        count_tracker_chi=None,
+        count_tracker_combochi=None,
+        remove_counts_times=None,
         use_combochisq=False,
         **kwargs,
     ):
+        if self.snr_chisq_lnpdf_noise is None:
+            self.snr_chisq_lnpdf_noise = {}
+        if self.snr_chisq_lnpdf_signal is None:
+            self.snr_chisq_lnpdf_signal = {}
+        if self.snr_chisq_lnpdf_zerolag is None:
+            self.snr_chisq_lnpdf_zerolag = {}
+        if self.count_tracker_chi is None:
+            self.count_tracker_chi=defaultdict(dict)
+        if self.count_tracker_combochi is None:
+            self.count_tracker_combochi = defaultdict(dict)
+        if self.remove_counts_times is None:
+            self.remove_counts_times=[]
+
         super(P_of_SNR_chisq_given_dt_dphi_tref_Template, self).__init__(**kwargs)
         # FIXME see this class to produce the p(chisq | snr) from p(chisq, snr)
         # - I think
@@ -2345,14 +2358,18 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
         population_model_file: str = None,
         dtdphi_file: str = None,
         delta_t: float = 0.005,
-        snr_chisq_lnpdf_noise: dict = {},
-        snr_chisq_lnpdf_signal: dict = {},
+        snr_chisq_lnpdf_noise: dict = None,
+        snr_chisq_lnpdf_signal: dict = None,
         triggerrates=None,
         horizon_history=None,
         horizon_factors=None,
         idq_file=None,
         **kwargs,
     ):
+        if self.snr_chisq_lnpdf_noise is None:
+            self.snr_chisq_lnphdf_noise = {}
+        if self.snr_chisq_lnpdf_signal is None:
+            self.snr_chisq_lnphdf_signal = {}
         for term, term_cls in self.necessary_terms.items():
             if term not in kwargs or kwargs[term] is None:
                 kwargs[term] = term_cls(**(self.__dict__))
