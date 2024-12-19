@@ -3,29 +3,110 @@ requires = [
     "setuptools>=42",
     "setuptools_scm[toml]>=3.4.3",
     "wheel",
+    "pyproject-flake8",
 ]
-build-backend = "setuptools.build_meta"
 
+build-backend = "setuptools.build_meta"
 
 [project]
 name = "strike"
-version = "0.0.1"
-authors = [
-  { name="Leo Tsukada", email="leo.tsukada@ligo.org" },
+dynamic = ["version"]
+dependencies = [
+    # lalsuite first
+    "lalsuite",
+    "h5py",
+    "matplotlib",
+    "numpy",
+    "python-ligo-lw",
+    "scipy",
+    "tqdm",
 ]
+requires-python = ">=3.9"
+authors = [
+    { name="Leo Tsukada", email="leo.tsukada@ligo.org" },
+]
+
 description = "A module to use statistical evaluation for GW triggers"
 readme = "README.md"
-requires-python = ">=3.9"
+license = { text = "MPL-2.0" }
 classifiers = [
     "Programming Language :: Python :: 3",
     "License :: OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)",
     "Operating System :: OS Independent",
 ]
 
-[project.scripts]
-strike-marginalize-likelihood = "strike.bin.marginalize_likelihood:main"
-strike-calc-rank-pdfs = "strike.bin.calc_rank_pdfs:main"
-
 [project.urls]
 Homepage = "https://git.ligo.org/greg/strike"
 Issues = "https://git.ligo.org/greg/strike/issues"
+
+[project.scripts]
+strike-marginalize-likelihood = "strike.bin.marginalize_likelihood:main"
+strike-calc-rank-pdfs = "strike.bin.calc_rank_pdfs:main"
+strike-config = "strike.bin.config_pkgdata:main"
+
+[project.optional-dependencies]
+test = [
+    "pytest",
+    "pytest-cov",
+]
+docs = [
+    "mkdocs",
+    "mkdocstrings",
+    "mkdocstrings-python",
+]
+lint = [
+    "black",
+    "flake8",
+    "flake8-bandit",
+    "flake8-black",
+    "flake8-bugbear",
+    "flake8-future-annotations",
+    "flake8-isort",
+    "flake8-logging-format",
+    "flake8-pyproject",
+    "isort",
+]
+dev = [
+    "strike[docs]",
+    "strike[lint]",
+    "strike[test]",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools_scm]
+write_to = "src/strike/_version.py"
+
+[tool.coverage.paths]
+source = [
+    "src/strike/",
+    "*/strike/",
+]
+
+[tool.coverage.report]
+omit = ["_version.py", "tests/*", "examples/*", "setup.py", "*/__init__.py"]
+
+[tool.isort]
+profile = "black"
+
+[tool.pytest.ini_options]
+addopts = "-p no:warnings --cov=strike"
+
+[tool.flake8]
+max-line-length = 88
+extend-ignore = [
+    "E203",
+    "S101",
+]
+per-file-ignores = [
+    "__init__.py:F401",
+    "_version.py:BLK100",
+    "docs/conf.py:E501",
+    "tests/*.py:E731",
+]
+exclude = [
+    "build",
+    "docs",
+    "_version.py",
+]

@@ -1,0 +1,20 @@
+"""Top-level tests for strike package, mostly related
+to imports and data dependency
+"""
+
+
+class TestStrikeImports:
+    """Test importing strike with and without data setup"""
+
+    def test_import_no_data(self):
+        """Test importing strike without data setup"""
+        import strike
+
+    def test_import_stats_no_data(self):
+        """Test importing strike without data setup"""
+        from strike.stats import (
+            far,
+            inspiral_intrinsics,
+            inspiral_extrinsics,
+            likelihood_ratio,
+        )

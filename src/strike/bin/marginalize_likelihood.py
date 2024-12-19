@@ -30,11 +30,14 @@
 
 
 import os
+import pathlib
 from argparse import ArgumentParser
+from typing import List, Union
 
 from lal.utils import CacheEntry
 
 from strike.stats import far
+
 
 #
 # =============================================================================
@@ -118,6 +121,44 @@ def parse_command_line():
 #
 
 
+def marginalize_likelihood(
+    input: List[str],
+    output: Union[str, pathlib.Path],
+    marginalize: str = "likelihood-ratio",
+    process_params: dict = None,
+    ignore_missing: bool = False,
+    density_estimate_zero_lag: bool = False,
+    verbose: bool = False,
+):
+    marginalized = far.marginalize_pdf_urls(
+        input,
+        which=(
+            "LnLikelihoodRatio"
+            if marginalize == "likelihood-ratio"
+            else "RankingStatPDF"
+        ),
+        ignore_missing_files=ignore_missing,
+        verbose=verbose,
+    )
+
+    #
+    # Apply density estimation to zero-lag rates
+    #
+
+    if density_estimate_zero_lag and marginalize == "ranking-stat-pdf":
+        marginalized.density_estimate_zero_lag_rates()
+
+    #
+    # write output document
+    #
+
+    marginalized.save(
+        output,
+        process_name="strike-marginalize-likelihood",
+        process_params=process_params,
+    )
+
+
 def main():
     #
     # parse command line
@@ -133,32 +174,16 @@ def main():
     # writing it to disk.
     #
 
-    marginalized = far.marginalize_pdf_urls(
-        options.input,
-        which=(
-            "LnLikelihoodRatio"
-            if options.marginalize == "likelihood-ratio"
-            else "RankingStatPDF"
-        ),
-        ignore_missing_files=options.ignore_missing,
+    process_params = options.__dict__.copy()
+
+    marginalize_likelihood(
+        input=options.input,
+        output=options.output,
+        marginalize=options.marginalize,
+        process_params=process_params,
+        ignore_missing=options.ignore_missing,
+        density_estimate_zero_lag=options.density_estimate_zero_lag,
         verbose=options.verbose,
-    )
-
-    #
-    # Apply density estimation to zero-lag rates
-    #
-
-    if options.density_estimate_zero_lag and options.marginalize == "ranking-stat-pdf":
-        marginalized.density_estimate_zero_lag_rates()
-
-    #
-    # write output document
-    #
-
-    marginalized.save(
-        options.output,
-        process_name="strike-marginalize-likelihood",
-        process_params=options.__dict__,
     )
 
 

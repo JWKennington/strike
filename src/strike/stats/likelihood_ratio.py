@@ -13,7 +13,8 @@
 # You should have received a copy of the GNU General Public License along
 # with this program; if not, write to the Free Software Foundation, Inc.,
 # 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
-
+from strike.utilities import data
+from strike.utilities.data import IfoCombo
 
 #
 # =============================================================================
@@ -57,7 +58,6 @@ from tqdm import tqdm
 # for now we just need to figure out where the gstlal-inspiral directory in
 # share/ is.  don't write anything that assumes that this module will
 # continue to define any of these symbols
-from strike import paths as strike_config_paths
 from strike.stats import (
     horizonhistory,
     inspiral_extrinsics,
@@ -819,17 +819,6 @@ class P_of_ifos_given_tref(PFactor):
     ):
         super(P_of_ifos_given_tref, self).__init__(**kwargs)
 
-        for pofI in self.p_of_ifos.values():
-            total = numpy.zeros(list(pofI.histograms.values())[0].array.shape)
-            for combo in list(pofI.histograms.keys()):
-                if len(combo) < self.min_instruments:
-                    del pofI.histograms[combo]
-                else:
-                    total += pofI.histograms[combo].array
-            for combo in pofI.histograms:
-                pofI.histograms[combo].array /= total
-            pofI.mkinterp()
-
     def lnp_signal(self, **kwargs):
         """
         The probability of getting a horizon is always 1, and getting a tref is
@@ -884,127 +873,36 @@ class P_of_ifos_given_tref(PFactor):
         return new
 
     def finish(self, **kwargs):
-        self.p_of_ifos[
-            (
-                "H1",
-                "K1",
-                "L1",
-                "V1",
+        if not self.p_of_ifos:
+            for on_ifos in inspiral_extrinsics.instrument_combos(
+                self.instruments,
+                min_instruments=(
+                    2 if self.min_instruments == 1 else self.min_instruments
+                ),
+            ):
+                pofI = inspiral_extrinsics.p_of_instruments_given_horizons.from_hdf5(
+                    os.path.join(
+                        data.get_data_root_path(),
+                        getattr(data, "FILE_%s_P_INST_G_H_D" % "".join(on_ifos)),
+                    )
+                )
+
+                total = numpy.zeros(list(pofI.histograms.values())[0].array.shape)
+                for combo in list(pofI.histograms.keys()):
+                    if len(combo) < self.min_instruments:
+                        del pofI.histograms[combo]
+                    else:
+                        total += pofI.histograms[combo].array
+                for combo in pofI.histograms:
+                    pofI.histograms[combo].array /= total
+                pofI.mkinterp()
+                self.p_of_ifos[getattr(IfoCombo, "".join(on_ifos)[::2])] = pofI
+
+        else:
+            print(
+                "p_of_ifos has already been populated as a class method so skipping loading the p_of_instruments files...",
+                file=sys.stderr,
             )
-        ] = inspiral_extrinsics.p_of_instruments_given_horizons.from_hdf5(
-            os.path.join(
-                strike_config_paths["pkgdatadir"],
-                "H1K1L1V1_p_of_instruments_given_H_d.h5",
-            )
-        )
-        self.p_of_ifos[
-            (
-                "H1",
-                "L1",
-                "V1",
-            )
-        ] = inspiral_extrinsics.p_of_instruments_given_horizons.from_hdf5(
-            os.path.join(
-                strike_config_paths["pkgdatadir"],
-                "H1L1V1_p_of_instruments_given_H_d.h5",
-            )
-        )
-        self.p_of_ifos[
-            (
-                "H1",
-                "K1",
-                "V1",
-            )
-        ] = inspiral_extrinsics.p_of_instruments_given_horizons.from_hdf5(
-            os.path.join(
-                strike_config_paths["pkgdatadir"],
-                "H1K1V1_p_of_instruments_given_H_d.h5",
-            )
-        )
-        self.p_of_ifos[
-            (
-                "H1",
-                "K1",
-                "L1",
-            )
-        ] = inspiral_extrinsics.p_of_instruments_given_horizons.from_hdf5(
-            os.path.join(
-                strike_config_paths["pkgdatadir"],
-                "H1K1L1_p_of_instruments_given_H_d.h5",
-            )
-        )
-        self.p_of_ifos[
-            (
-                "K1",
-                "L1",
-                "V1",
-            )
-        ] = inspiral_extrinsics.p_of_instruments_given_horizons.from_hdf5(
-            os.path.join(
-                strike_config_paths["pkgdatadir"],
-                "K1L1V1_p_of_instruments_given_H_d.h5",
-            )
-        )
-        self.p_of_ifos[
-            (
-                "H1",
-                "L1",
-            )
-        ] = inspiral_extrinsics.p_of_instruments_given_horizons.from_hdf5(
-            os.path.join(
-                strike_config_paths["pkgdatadir"], "H1L1_p_of_instruments_given_H_d.h5"
-            )
-        )
-        self.p_of_ifos[
-            (
-                "H1",
-                "V1",
-            )
-        ] = inspiral_extrinsics.p_of_instruments_given_horizons.from_hdf5(
-            os.path.join(
-                strike_config_paths["pkgdatadir"], "H1V1_p_of_instruments_given_H_d.h5"
-            )
-        )
-        self.p_of_ifos[
-            (
-                "L1",
-                "V1",
-            )
-        ] = inspiral_extrinsics.p_of_instruments_given_horizons.from_hdf5(
-            os.path.join(
-                strike_config_paths["pkgdatadir"], "L1V1_p_of_instruments_given_H_d.h5"
-            )
-        )
-        self.p_of_ifos[
-            (
-                "H1",
-                "K1",
-            )
-        ] = inspiral_extrinsics.p_of_instruments_given_horizons.from_hdf5(
-            os.path.join(
-                strike_config_paths["pkgdatadir"], "H1K1_p_of_instruments_given_H_d.h5"
-            )
-        )
-        self.p_of_ifos[
-            (
-                "K1",
-                "L1",
-            )
-        ] = inspiral_extrinsics.p_of_instruments_given_horizons.from_hdf5(
-            os.path.join(
-                strike_config_paths["pkgdatadir"], "K1L1_p_of_instruments_given_H_d.h5"
-            )
-        )
-        self.p_of_ifos[
-            (
-                "K1",
-                "V1",
-            )
-        ] = inspiral_extrinsics.p_of_instruments_given_horizons.from_hdf5(
-            os.path.join(
-                strike_config_paths["pkgdatadir"], "K1V1_p_of_instruments_given_H_d.h5"
-            )
-        )
 
     def to_xml(self, name=LIGOLW_BASE_NAME):
         xml = super(P_of_ifos_given_tref, self).to_xml(name)
@@ -1147,7 +1045,7 @@ class P_of_dt_dphi_given_tref_Template(PFactor):
                 )
             else:
                 filename = os.path.join(
-                    strike_config_paths["pkgdatadir"], "inspiral_dtdphi_pdf.h5"
+                    data.get_data_root_path(), "inspiral_dtdphi_pdf.h5"
                 )
                 self.time_phase_snr = inspiral_extrinsics.TimePhaseSNR.from_hdf5(
                     filename, instruments=self.instruments
@@ -1156,6 +1054,11 @@ class P_of_dt_dphi_given_tref_Template(PFactor):
                     "dtdphi_file is not set, so loading the file in the build : %s"
                     % filename
                 )
+        else:
+            print(
+                "time_phase_snr has already been populated as a class method so skipping loading the dtdphi file...",
+                file=sys.stderr,
+            )
 
     def create_plots(
         self,
@@ -1295,11 +1198,11 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
         if self.snr_chisq_lnpdf_zerolag is None:
             self.snr_chisq_lnpdf_zerolag = {}
         if self.count_tracker_chi is None:
-            self.count_tracker_chi=defaultdict(dict)
+            self.count_tracker_chi = defaultdict(dict)
         if self.count_tracker_combochi is None:
             self.count_tracker_combochi = defaultdict(dict)
         if self.remove_counts_times is None:
-            self.remove_counts_times=[]
+            self.remove_counts_times = []
 
         super(P_of_SNR_chisq_given_dt_dphi_tref_Template, self).__init__(**kwargs)
         # FIXME see this class to produce the p(chisq | snr) from p(chisq, snr)
@@ -2367,9 +2270,9 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
         **kwargs,
     ):
         if self.snr_chisq_lnpdf_noise is None:
-            self.snr_chisq_lnphdf_noise = {}
+            self.snr_chisq_lnpdf_noise = {}
         if self.snr_chisq_lnpdf_signal is None:
-            self.snr_chisq_lnphdf_signal = {}
+            self.snr_chisq_lnpdf_signal = {}
         for term, term_cls in self.necessary_terms.items():
             if term not in kwargs or kwargs[term] is None:
                 kwargs[term] = term_cls(**(self.__dict__))
@@ -2838,7 +2741,9 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
             instrument: {template_id: 1 for template_id in template_ids_fake}
             for instrument in instruments_fake
         }
-        dtdphi_file = strike_config_paths["pkgdatadir"] + "/" + "inspiral_dtdphi_pdf.h5"
+        dtdphi_file = (
+            data.get_data_root_path().as_posix() + "/" + "inspiral_dtdphi_pdf.h5"
+        )
         delta_t_fake = 0.005
 
         segments_fake = (100000000, 100001000)
