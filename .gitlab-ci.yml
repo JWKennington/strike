@@ -1,0 +1,32 @@
+include:
+  - component: git.ligo.org/computing/gitlab/components/python/sdist@1
+  - component: git.ligo.org/computing/gitlab/components/python/wheel@1
+  - component: git.ligo.org/computing/gitlab/components/python/code-quality@1
+    inputs:
+      requirements: ".[lint]"
+  - component: git.ligo.org/computing/gitlab/components/python/dependency-scanning@1
+#  - component: git.ligo.org/computing/gitlab/components/python/type-checking@1
+  - component: git.ligo.org/computing/gitlab/components/python/test@1
+    inputs:
+      install_extra: test
+      python_versions:
+        - "3.9"
+        - "3.10"
+        - "3.11"
+        - "3.12"
+
+# Stub in case we need to install system dependencies separately
+python_test:
+  before_script:
+    - echo "Configuring data path"
+    - |
+      pip install .
+      strike-config set --path $CI_PROJECT_DIR/data --setup
+
+flake8-code_quality:
+  image: python:3.12
+  before_script:
+    - echo "Manually installing pip dependencies"
+    - |
+      pip install lalsuite
+

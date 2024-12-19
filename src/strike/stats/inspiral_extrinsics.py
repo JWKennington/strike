@@ -2,7 +2,10 @@
 # Copyright (C) 2011--2014  Kipp Cannon, Chad Hanna, Drew Keppel
 # Copyright (C) 2013  Jacob Peoples
 #
+import warnings
 
+from strike.utilities import data
+from strike.utilities.data import IfoCombo
 
 #
 # =============================================================================
@@ -45,7 +48,6 @@ from tqdm import tqdm
 # for now we just need to figure out where the gstlal-inspiral directory in
 # share/ is.  don't write anything that assumes that this module will
 # continue to define any of these symbols
-from strike import paths as strike_config_paths
 from strike import stats as strikestats
 
 __all__ = [
@@ -315,7 +317,7 @@ class SNRPDF(object):
     #
 
     DEFAULT_FILENAME = os.path.join(
-        strike_config_paths["pkgdatadir"], "inspiral_snr_pdf.xml.gz"
+        data.get_data_root_path(), "inspiral_snr_pdf.xml.gz"
     )
     snr_joint_pdf_cache = {}
 
@@ -1221,6 +1223,38 @@ def margprob(Dmat):
     return out
 
 
+def instrument_combos(instruments, min_instruments=2):
+    """
+    Given a list of instrument produce all the possible combinations of min_instruents or greater, e.g.,
+
+    >>> instrument_combos(("H1","V1","L1"), min_instruments = 3)
+    (('H1', 'L1', 'V1'),)
+    >>> instrument_combos(("H1","V1","L1"), min_instruments = 2)
+    (('H1', 'L1'), ('H1', 'L1', 'V1'), ('H1', 'V1'), ('L1', 'V1'))
+    >>> instrument_combos(("H1","V1","L1"), min_instruments = 1)
+    (('H1',), ('H1', 'L1'), ('H1', 'L1', 'V1'), ('H1', 'V1'), ('L1',), ('L1', 'V1'), ('V1',))
+
+    **NOTE**: these combos are always returned in alphabetical order
+
+    """
+
+    combos = set()
+    # FIXME this probably should be exposed, but 1 doesn't really make sense anyway
+    for i in range(
+        min_instruments,
+        len(
+            instruments,
+        )
+        + 1,
+    ):
+        for choice in itertools.combinations(instruments, i):
+            # NOTE the reference IFO is always the first in
+            # alphabetical order for any given combination,
+            # hence the sort here
+            combos.add(tuple(sorted(choice)))
+    return tuple(sorted(list(combos)))
+
+
 class TimePhaseSNR(object):
     """
     The goal of this is to compute:
@@ -1606,7 +1640,7 @@ class TimePhaseSNR(object):
                 dgrp = f["gstlal_extparams"]
                 tree_data = numpy.array(dgrp["treedata"])
                 margsky = {}
-                for combo in cls.instrument_combos(instruments):
+                for combo in instrument_combos(instruments):
                     key = ",".join(combo)
                     margsky[combo] = numpy.array(dgrp["marg"][key])
             except KeyError:
@@ -1618,7 +1652,7 @@ class TimePhaseSNR(object):
         for fn in other_fnames:
             with h5py.File(fn, "r") as f:
                 dgrp = f["gstlal_extparams"]
-                for combo in cls.instrument_combos(instruments):
+                for combo in instrument_combos(instruments):
                     key = ",".join(combo)
                     margsky[combo] += numpy.array(dgrp["marg"][key])
 
@@ -1648,7 +1682,7 @@ class TimePhaseSNR(object):
         >>> TimePhaseSNR.combos
         (('H1', 'L1'), ('H1', 'L1', 'V1'), ('H1', 'V1'), ('L1', 'V1'))
         """
-        return self.instrument_combos(self.instruments)
+        return instrument_combos(self.instruments)
 
     @property
     def pairs(self):
@@ -1660,7 +1694,7 @@ class TimePhaseSNR(object):
         """
 
         out = []
-        for combo in self.instrument_combos(self.responses.keys()):
+        for combo in instrument_combos(self.responses.keys()):
             out.extend(self.instrument_pairs(combo))
         return tuple(sorted(list(set(out))))
 
@@ -1685,38 +1719,6 @@ class TimePhaseSNR(object):
         """
         s = self.slices
         return dict((pair, s[pair]) for pair in pairs)
-
-    @classmethod
-    def instrument_combos(cls, instruments, min_instruments=2):
-        """
-        Given a list of instrument produce all the possible combinations of min_instruents or greater, e.g.,
-
-        >>> TimePhaseSNR.instrument_combos(("H1","V1","L1"), min_instruments = 3)
-        (('H1', 'L1', 'V1'),)
-        >>> TimePhaseSNR.instrument_combos(("H1","V1","L1"), min_instruments = 2)
-        (('H1', 'L1'), ('H1', 'L1', 'V1'), ('H1', 'V1'), ('L1', 'V1'))
-        >>> TimePhaseSNR.instrument_combos(("H1","V1","L1"), min_instruments = 1)
-        (('H1',), ('H1', 'L1'), ('H1', 'L1', 'V1'), ('H1', 'V1'), ('L1',), ('L1', 'V1'), ('V1',))
-
-        **NOTE**: these combos are always returned in alphabetical order
-
-        """
-
-        combos = set()
-        # FIXME this probably should be exposed, but 1 doesn't really make sense anyway
-        for i in range(
-            min_instruments,
-            len(
-                instruments,
-            )
-            + 1,
-        ):
-            for choice in itertools.combinations(instruments, i):
-                # NOTE the reference IFO is always the first in
-                # alphabetical order for any given combination,
-                # hence the sort here
-                combos.add(tuple(sorted(choice)))
-        return tuple(sorted(list(combos)))
 
     def instrument_pairs(self, instruments):
         """
@@ -2061,7 +2063,7 @@ class p_of_instruments_given_horizons(object):
             # analysis, the helper class  InspiralExtrinsics will
             # renormalize this pdf for you.  So you should never
             # call this directly
-            combos = TimePhaseSNR.instrument_combos(self.instruments, min_instruments=1)
+            combos = instrument_combos(self.instruments, min_instruments=1)
 
             # Setup the bins needed to store the probabilities of
             # getting a combination of instruments: Since we only
@@ -2277,7 +2279,7 @@ class p_of_instruments_given_horizons(object):
             instruments = tuple(sorted(instruments_attr.split(",")))
             histograms = {}
             bins = []
-            combos = TimePhaseSNR.instrument_combos(instruments, min_instruments=1)
+            combos = instrument_combos(instruments, min_instruments=1)
             for i in range(len(instruments) - 1):
                 bins.append(rate.LogarithmicBins(hmin, hmax, nbins))
             for combo in combos:
@@ -2357,129 +2359,16 @@ class InspiralExtrinsics(object):
     * :py:class:`p_of_instruments_given_horizons`
     """
 
+    # Default class vars
     p_of_ifos = {}
-    p_of_ifos[
-        (
-            "H1",
-            "K1",
-            "L1",
-            "V1",
-        )
-    ] = p_of_instruments_given_horizons.from_hdf5(
-        os.path.join(
-            strike_config_paths["pkgdatadir"], "H1K1L1V1_p_of_instruments_given_H_d.h5"
-        )
-    )
-    p_of_ifos[
-        (
-            "H1",
-            "L1",
-            "V1",
-        )
-    ] = p_of_instruments_given_horizons.from_hdf5(
-        os.path.join(
-            strike_config_paths["pkgdatadir"], "H1L1V1_p_of_instruments_given_H_d.h5"
-        )
-    )
-    p_of_ifos[
-        (
-            "H1",
-            "K1",
-            "V1",
-        )
-    ] = p_of_instruments_given_horizons.from_hdf5(
-        os.path.join(
-            strike_config_paths["pkgdatadir"], "H1K1V1_p_of_instruments_given_H_d.h5"
-        )
-    )
-    p_of_ifos[
-        (
-            "H1",
-            "K1",
-            "L1",
-        )
-    ] = p_of_instruments_given_horizons.from_hdf5(
-        os.path.join(
-            strike_config_paths["pkgdatadir"], "H1K1L1_p_of_instruments_given_H_d.h5"
-        )
-    )
-    p_of_ifos[
-        (
-            "K1",
-            "L1",
-            "V1",
-        )
-    ] = p_of_instruments_given_horizons.from_hdf5(
-        os.path.join(
-            strike_config_paths["pkgdatadir"], "K1L1V1_p_of_instruments_given_H_d.h5"
-        )
-    )
-    p_of_ifos[
-        (
-            "H1",
-            "L1",
-        )
-    ] = p_of_instruments_given_horizons.from_hdf5(
-        os.path.join(
-            strike_config_paths["pkgdatadir"], "H1L1_p_of_instruments_given_H_d.h5"
-        )
-    )
-    p_of_ifos[
-        (
-            "H1",
-            "V1",
-        )
-    ] = p_of_instruments_given_horizons.from_hdf5(
-        os.path.join(
-            strike_config_paths["pkgdatadir"], "H1V1_p_of_instruments_given_H_d.h5"
-        )
-    )
-    p_of_ifos[
-        (
-            "L1",
-            "V1",
-        )
-    ] = p_of_instruments_given_horizons.from_hdf5(
-        os.path.join(
-            strike_config_paths["pkgdatadir"], "L1V1_p_of_instruments_given_H_d.h5"
-        )
-    )
-    p_of_ifos[
-        (
-            "H1",
-            "K1",
-        )
-    ] = p_of_instruments_given_horizons.from_hdf5(
-        os.path.join(
-            strike_config_paths["pkgdatadir"], "H1K1_p_of_instruments_given_H_d.h5"
-        )
-    )
-    p_of_ifos[
-        (
-            "K1",
-            "L1",
-        )
-    ] = p_of_instruments_given_horizons.from_hdf5(
-        os.path.join(
-            strike_config_paths["pkgdatadir"], "K1L1_p_of_instruments_given_H_d.h5"
-        )
-    )
-    p_of_ifos[
-        (
-            "K1",
-            "V1",
-        )
-    ] = p_of_instruments_given_horizons.from_hdf5(
-        os.path.join(
-            strike_config_paths["pkgdatadir"], "K1V1_p_of_instruments_given_H_d.h5"
-        )
-    )
-
     time_phase_snr = None
 
     def __init__(
         self, instruments=("H1", "K1", "L1", "V1"), min_instruments=1, filename=None
     ):
+        # Load class data products if not already loaded
+        self._setup_class_data()
+
         #
         # NOTE every instance will repeat this min_instruments
         # normalization.  Therefore different min_instruments are not
@@ -2502,6 +2391,98 @@ class InspiralExtrinsics(object):
         # load time phase snr if not already available
         self.load_time_phase_snr(filename, instruments=instruments)
 
+    @classmethod
+    def _data_available(cls) -> bool:
+        """Check if the data is available"""
+        return list(sorted(cls.p_of_ifos.keys())) == list(
+            sorted(
+                [
+                    "HKLV",
+                    "HLV",
+                    "HKV",
+                    "HKL",
+                    "KLV",
+                    "HL",
+                    "HV",
+                    "LV",
+                    "HK",
+                    "KL",
+                    "KV",
+                ]
+            )
+        )
+
+    @classmethod
+    def _setup_class_data(cls):
+        """This method sets the values of the class variables,
+        including p_of_ifos. This is done to avoid reading data
+        on import while still achieving the desired caching behavior.
+        """
+        # Only setup the data once per process
+        if not cls._data_available():
+
+            # Check data available before loading
+            if not data.is_data_available():
+                warnings.warn(
+                    "Cannot setup InspiralExtrinsics class data: data is not available"
+                )
+                return
+
+            # HKLV
+            cls.p_of_ifos[IfoCombo.HKLV] = p_of_instruments_given_horizons.from_hdf5(
+                data.get_data_file_path(data.FILE_H1K1L1V1_P_INST_G_H_D)
+            )
+
+            # HLV
+            cls.p_of_ifos[IfoCombo.HLV] = p_of_instruments_given_horizons.from_hdf5(
+                data.get_data_file_path(data.FILE_H1L1V1_P_INST_G_H_D)
+            )
+
+            # HKV
+            cls.p_of_ifos[IfoCombo.HKV] = p_of_instruments_given_horizons.from_hdf5(
+                data.get_data_file_path(data.FILE_H1K1V1_P_INST_G_H_D)
+            )
+
+            # HKL
+            cls.p_of_ifos[IfoCombo.HKL] = p_of_instruments_given_horizons.from_hdf5(
+                data.get_data_file_path(data.FILE_H1K1L1_P_INST_G_H_D)
+            )
+
+            # KLV
+            cls.p_of_ifos[IfoCombo.KLV] = p_of_instruments_given_horizons.from_hdf5(
+                data.get_data_file_path(data.FILE_K1L1V1_P_INST_G_H_D)
+            )
+
+            # HL
+            cls.p_of_ifos[IfoCombo.HL] = p_of_instruments_given_horizons.from_hdf5(
+                data.get_data_file_path(data.FILE_H1L1_P_INST_G_H_D)
+            )
+
+            # HV
+            cls.p_of_ifos[IfoCombo.HV] = p_of_instruments_given_horizons.from_hdf5(
+                data.get_data_file_path(data.FILE_H1V1_P_INST_G_H_D)
+            )
+
+            # LV
+            cls.p_of_ifos[IfoCombo.LV] = p_of_instruments_given_horizons.from_hdf5(
+                data.get_data_file_path(data.FILE_L1V1_P_INST_G_H_D)
+            )
+
+            # HK
+            cls.p_of_ifos[IfoCombo.HK] = p_of_instruments_given_horizons.from_hdf5(
+                data.get_data_file_path(data.FILE_H1K1_P_INST_G_H_D)
+            )
+
+            # KL
+            cls.p_of_ifos[IfoCombo.KL] = p_of_instruments_given_horizons.from_hdf5(
+                data.get_data_file_path(data.FILE_K1L1_P_INST_G_H_D)
+            )
+
+            # KV
+            cls.p_of_ifos[IfoCombo.KV] = p_of_instruments_given_horizons.from_hdf5(
+                data.get_data_file_path(data.FILE_K1V1_P_INST_G_H_D)
+            )
+
     def p_of_instruments_given_horizons(self, instruments, horizons):
         horizons = dict((k, v) for k, v in horizons.items() if v != 0)
         # if only one instrument is on the probability is 1.0
@@ -2523,9 +2504,7 @@ class InspiralExtrinsics(object):
                 )
             else:
                 cls.time_phase_snr = TimePhaseSNR.from_hdf5(
-                    os.path.join(
-                        strike_config_paths["pkgdatadir"], "inspiral_dtdphi_pdf.h5"
-                    ),
+                    os.path.join(data.get_data_root_path(), "inspiral_dtdphi_pdf.h5"),
                     instruments=instruments,
                 )
 

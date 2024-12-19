@@ -14,7 +14,6 @@
 # with this program; if not, write to the Free Software Foundation, Inc.,
 # 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
-
 #
 # =============================================================================
 #
@@ -98,6 +97,7 @@ class SourcePopulationModel(object):
         computed using PPoly.
         """
         if filename is not None:
+            # Print CWD and file path
             with h5py.File(filename, "r") as model:
                 snr_bp = model["SNR"][()]
                 template_ids = numpy.array([x for x in template_ids])
