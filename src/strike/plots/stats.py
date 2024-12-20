@@ -1,19 +1,9 @@
+"""A module that defines several plotting function related to ranking statistics"""
+
 # Copyright (C) 2011--2014  Kipp Cannon, Chad Hanna, Drew Keppel
 # Copyright (C) 2013  Jacob Peoples
-#
-# This program is free software; you can redistribute it and/or modify it
-# under the terms of the GNU General Public License as published by the
-# Free Software Foundation; either version 2 of the License, or (at your
-# option) any later version.
-#
-# This program is distributed in the hope that it will be useful, but
-# WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General
-# Public License for more details.
-#
-# You should have received a copy of the GNU General Public License along
-# with this program; if not, write to the Free Software Foundation, Inc.,
-# 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
+# Copyright (C) 2024  Leo Tsukada
+
 
 #
 # =============================================================================
@@ -234,7 +224,6 @@ def plot_dtdphi(PFactor, ifo1, ifo2, snrs, horizons, event_dt=None, event_dphi=N
     ax1.plot(
         dphivec,
         DPProb / numpy.sum(DPProb) / (dphivec[1] - dphivec[0]),
-        label="Direct Calculation",
     )
     ax1.set_ylabel(
         r"""$P(\Delta\phi | s, \{D_{%s}, D_{%s}\}, \{\rho_{%s}, \rho_{%s}\})$"""

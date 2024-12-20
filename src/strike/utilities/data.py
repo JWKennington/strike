@@ -4,10 +4,10 @@ Also contains utilities for downloading a set of sample files for testing
 
 import os
 import shutil
+import tarfile
 import tempfile
 import urllib
 import urllib.request
-import tarfile
 from pathlib import Path
 from typing import Optional, Union
 
@@ -134,7 +134,6 @@ def set_data_path(path: Union[str, Path]):
 
     # Set var
     os.environ[ENV_VAR_STRIKE_DATA] = path
-
 
 
 def setup_sample_data(path: Union[str, Path] = None):

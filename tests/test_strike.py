@@ -14,7 +14,7 @@ class TestStrikeImports:
         """Test importing strike without data setup"""
         from strike.stats import (
             far,
-            inspiral_intrinsics,
             inspiral_extrinsics,
+            inspiral_intrinsics,
             likelihood_ratio,
         )

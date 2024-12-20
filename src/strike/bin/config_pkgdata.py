@@ -24,8 +24,7 @@ from strike.utilities import data
 
 
 def parse_args():
-    """Parse commandline arguments
-    """
+    """Parse commandline arguments"""
     parser = argparse.ArgumentParser(
         description="Configure package data from the commandline"
     )
@@ -69,8 +68,6 @@ def parse_args():
         help="The path to check if data is available",
     )
 
-
-
     return parser.parse_args()
 
 
@@ -96,7 +93,9 @@ def main():
 
     # Run command check
     elif args.command == "check":
-        print(f"Strike Data Dir Status [{data.get_data_root_path()}]: {data.is_data_available()}")
+        print(
+            f"Strike Data Dir Status [{data.get_data_root_path()}]: {data.is_data_available()}"
+        )
 
     # Raise for unknown command
     else:
