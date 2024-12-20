@@ -1,7 +1,10 @@
-# Copyright (C) 2016,2017  Kipp Cannon
+"""A module to calculate P(instrument combo | signal) and P(dt, dphi, dDeff | signal)"""
+
 # Copyright (C) 2011--2014  Kipp Cannon, Chad Hanna, Drew Keppel
 # Copyright (C) 2013  Jacob Peoples
-#
+# Copyright (C) 2016,2017  Kipp Cannon
+# Copyright (C) 2024  Leo Tsukada
+
 import warnings
 
 from strike.utilities import data

@@ -1,8 +1,8 @@
+"""A module that defines custom classes related to horizon history data"""
+
 # Copyright (C) 2011--2014  Kipp Cannon, Chad Hanna, Drew Keppel
 # Copyright (C) 2013  Jacob Peoples
-#
-
-## @package far
+# Copyright (C) 2024  Leo Tsukada
 
 
 #

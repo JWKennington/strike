@@ -1,9 +1,8 @@
-# Copyright (C) 2024 Leo Tsukada
+"""Modules for sampling from noise model and FAR calculation"""
+
 # Copyright (C) 2011--2014  Kipp Cannon, Chad Hanna, Drew Keppel
 # Copyright (C) 2013  Jacob Peoples
-
-
-# @package far
+# Copyright (C) 2024 Leo Tsukada
 
 
 #
@@ -39,9 +38,10 @@ from ligo.lw import utils as ligolw_utils
 from ligo.lw.utils import process as ligolw_process
 from ligo.segments import utils as segmentsUtils
 from scipy import interpolate
+from tqdm import tqdm
+
 from strike import stats as gstlalstats
 from strike.stats import likelihood_ratio
-from tqdm import tqdm
 
 LIGOLW_BASE_NAME = "strike_stats"
 

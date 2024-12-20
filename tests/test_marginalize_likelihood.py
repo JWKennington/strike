@@ -3,6 +3,7 @@
 
 import pathlib
 from tempfile import TemporaryDirectory
+
 from strike.bin.marginalize_likelihood import marginalize_likelihood
 
 PATH_TEST_DATA = pathlib.Path(__file__).parent / "data"
@@ -28,8 +29,10 @@ class TestScriptMarginalizeLikelihood:
         """
         with TemporaryDirectory() as tmp_dir:
             path_tmp = pathlib.Path(tmp_dir)
-            filename_out = ("H1L1V1-SGNL_INSPIRAL_MARG_LIKELIHOOD_RATIO_PRIOR"
-                            "-1241725020-760106.xml.gz")  # from makefile
+            filename_out = (
+                "H1L1V1-SGNL_INSPIRAL_MARG_LIKELIHOOD_RATIO_PRIOR"
+                "-1241725020-760106.xml.gz"
+            )  # from makefile
             path_output = path_tmp / filename_out
             filenames_in = [
                 "H1L1V1-SGNL_INSPIRAL_MARG_LIKELIHOOD_RATIO-1241725020-760106.xml.gz",

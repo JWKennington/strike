@@ -1,18 +1,7 @@
+"""A module to calculate P(template | signal)"""
+
 # Copyright (C) 2017,2018  Heather Fong
-#
-# This program is free software; you can redistribute it and/or modify it
-# under the terms of the GNU General Public License as published by the
-# Free Software Foundation; either version 2 of the License, or (at your
-# option) any later version.
-#
-# This program is distributed in the hope that it will be useful, but
-# WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General
-# Public License for more details.
-#
-# You should have received a copy of the GNU General Public License along
-# with this program; if not, write to the Free Software Foundation, Inc.,
-# 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
+# Copyright (C) 2024  Leo Tsukada
 
 #
 # =============================================================================
@@ -45,7 +34,7 @@ except ImportError:
             return (numpy.poly1d(self.coeffs[:, i].squeeze())(x - self.x0[i]),)
 
 
-from strike import stats as gstlalstats
+from strike import stats as strikestats
 
 __all__ = ["UniformInTemplatePopulationModel", "SourcePopulationModel"]
 
@@ -71,7 +60,7 @@ class UniformInTemplatePopulationModel(object):
         """
         self.lnP = 0.0
 
-    @gstlalstats.assert_ln_probability
+    @strikestats.assert_ln_probability
     def lnP_template_signal(self, template_id, snr):
         assert snr >= 0.0
         return self.lnP
@@ -144,7 +133,7 @@ class SourcePopulationModel(object):
             self.polys = None
             self.max_snr = None
 
-    @gstlalstats.assert_ln_probability
+    @strikestats.assert_ln_probability
     def lnP_template_signal(self, template_id, snr):
         assert snr >= 0.0
         try:

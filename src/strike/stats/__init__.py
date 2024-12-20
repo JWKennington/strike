@@ -1,11 +1,8 @@
+"""The python module to implement false alarm probability and false alarm rate"""
+
 # Copyright (C) 2011--2014  Kipp Cannon, Chad Hanna, Drew Keppel
 # Copyright (C) 2013  Jacob Peoples
-
-## @file
-# The python module to implement false alarm probability and false alarm rate
-#
-
-## @package far
+# Copyright (C) 2024  Leo Tsukada
 
 
 #

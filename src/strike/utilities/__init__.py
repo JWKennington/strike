@@ -1,3 +1,7 @@
+"""Utilities for miscellaneous"""
+
+# Copyright (C) 2024  Leo Tsukada
+
 import math
 
 
