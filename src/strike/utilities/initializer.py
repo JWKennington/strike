@@ -24,7 +24,13 @@ def initializer(func):
     """
     (
         names,
+        varargs,
+        varkw,
         defaults,
+        kwonlyargs,
+        kwonlydefaults,
+        ann,
+
     ) = inspect.getfullargspec(func)
 
     @wraps(func)

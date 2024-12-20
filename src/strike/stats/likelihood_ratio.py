@@ -2,7 +2,6 @@
 
 # Copyright (C) 2023  Leo Tsukada, Chad Hanna
 
-src / strike / stats / likelihood_ratio.py
 from strike.utilities import data
 from strike.utilities.data import IfoCombo
 
