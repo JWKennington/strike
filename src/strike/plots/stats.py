@@ -13,6 +13,7 @@
 # =============================================================================
 #
 
+import math
 import warnings
 
 import matplotlib
@@ -107,9 +108,9 @@ def plot_snr_chi_pdf(
     z = binnedarray.at_centres()[:-1, :-1]
     if numpy.isnan(z).any():
         if numpy.isnan(z).all():
-            warnings.warn(f"{instrument} {which} is all NaN, skipping")
+            warnings.warn(f"{instrument} {which} is all NaN, skipping", stacklevel=2)
             return None
-        warnings.warn(f"{instrument} {which} contains NaNs")
+        warnings.warn(f"{instrument} {which} contains NaNs", stacklevel=2)
         z = numpy.ma.masked_where(numpy.isnan(z), z)
 
     # the range of the plots
@@ -224,6 +225,7 @@ def plot_dtdphi(PFactor, ifo1, ifo2, snrs, horizons, event_dt=None, event_dphi=N
     ax1.plot(
         dphivec,
         DPProb / numpy.sum(DPProb) / (dphivec[1] - dphivec[0]),
+        color="#1f77b4",
     )
     ax1.set_ylabel(
         r"""$P(\Delta\phi | s, \{D_{%s}, D_{%s}\}, \{\rho_{%s}, \rho_{%s}\})$"""
@@ -237,7 +239,7 @@ def plot_dtdphi(PFactor, ifo1, ifo2, snrs, horizons, event_dt=None, event_dphi=N
     ax2.set_ylabel(r"""$t_{%s} - t_{%s}$""" % (ifo2, ifo1))
 
     ax3 = fig.add_subplot(224)
-    ax3.plot(DTProb / numpy.sum(DTProb) / (dtvec[1] - dtvec[0]), dtvec)
+    ax3.plot(DTProb / numpy.sum(DTProb) / (dtvec[1] - dtvec[0]), dtvec, color="#1f77b4")
     ax3.set_xlabel(
         r"""$P(\Delta t | s, \{D_{%s}, D_{%s}\}, \{\rho_{%s}, \rho_{%s}\})$"""
         % (ifo1, ifo2, ifo1, ifo2)
@@ -249,4 +251,204 @@ def plot_dtdphi(PFactor, ifo1, ifo2, snrs, horizons, event_dt=None, event_dphi=N
         ax3.axhline(event_dt, ls="--", color="r", lw=4)
     fig.tight_layout(pad=0.8)
 
+    return fig
+
+
+def plot_likelihood_ratio_ccdf(
+    fapfar,
+    xlohi,
+    observed_ln_likelihood_ratios=None,
+    is_open_box=False,
+    ln_likelihood_ratio_markers=None,
+):
+
+    xlo, xhi = xlohi
+    assert xlo < xhi
+
+    fig, axes = init_plot((8.0, 8.0 / plotutil.golden_ratio))
+
+    x = numpy.linspace(xlo, xhi, int(math.ceil(xhi - xlo)) * 8)
+    axes.semilogy(x, fapfar.fap_from_rank(x), color="k")
+
+    ylo = fapfar.fap_from_rank(xhi)
+    ylo = 10 ** math.floor(math.log10(ylo))
+    yhi = 10.0
+
+    if observed_ln_likelihood_ratios is not None:
+        observed_ln_likelihood_ratios = numpy.array(observed_ln_likelihood_ratios)
+        x = observed_ln_likelihood_ratios[:, 0]
+        y = observed_ln_likelihood_ratios[:, 1]
+        axes.semilogy(
+            x,
+            y,
+            color="k",
+            linestyle="",
+            marker="+",
+            label=r"Candidates" if is_open_box else r"Candidates (time shifted)",
+        )
+        axes.legend(loc="upper right")
+
+    if ln_likelihood_ratio_markers is not None:
+        for ln_likelihood_ratio in ln_likelihood_ratio_markers:
+            axes.axvline(ln_likelihood_ratio)
+
+    axes.set_xlim((xlo, xhi))
+    axes.set_ylim((ylo, yhi))
+    axes.grid(which="major", linestyle="-", linewidth=0.2)
+    axes.set_title(r"False Alarm Probability vs.\ Log Likelihood Ratio")
+    axes.set_xlabel(r"$\ln \mathcal{L}$")
+    axes.set_ylabel(
+        r"$P(\mathrm{one\ or\ more\ candidates} \geq \ln \mathcal{L} | \mathrm{noise})$"
+    )
+    fig.tight_layout(pad=0.8)
+    return fig
+
+
+def plot_horizon_distance_vs_time(rankingstat, tlohi, masses=(1.4, 1.4), tref=None):
+    tlo, thi = tlohi
+    fig, axes = init_plot((8.0, 8.0 / plotutil.golden_ratio))
+    axes.xaxis.set_major_locator(matplotlib.ticker.MultipleLocator(1800.0))
+    axes.yaxis.set_minor_locator(matplotlib.ticker.MultipleLocator(15.0))
+    axes.yaxis.set_major_locator(matplotlib.ticker.MultipleLocator(100.0))
+    axes.yaxis.set_minor_locator(matplotlib.ticker.MultipleLocator(10.0))
+
+    yhi = 1.0
+    for instrument, history in rankingstat.terms[
+        "P_of_tref_Dh"
+    ].horizon_history.items():
+        x = numpy.array([t for t in history.keys() if tlo <= t < thi])
+        y = list(map(history.__getitem__, x))
+        if tref is not None:
+            x -= float(tref)
+        axes.plot(
+            x,
+            y,
+            color=plotutil.colour_from_instruments([instrument]),
+            label="%s" % instrument,
+        )
+        try:
+            yhi = max(max(y), yhi)
+        except ValueError:
+            pass
+    if tref is not None:
+        axes.set_xlabel("Time From GPS %.2f (s)" % float(tref))
+    else:
+        axes.set_xlim((math.floor(tlo), math.ceil(thi)))
+        axes.set_xlabel("GPS Time (s)")
+    axes.set_yscale("log")
+    axes.set_ylim((0.0, math.ceil(yhi / 10.0) * 10.0))
+    axes.set_ylabel("Horizon Distance (Mpc)")
+    axes.set_title(
+        r"Horizon Distance for $%.3g\,\mathrm{M}_{\odot}$-"
+        r"-$%.3g\,\mathrm{M}_{\odot}$ vs.\ Time" % masses
+    )
+    axes.grid(which="major", linestyle="-", linewidth=0.2)
+    axes.legend(loc="lower left")
+    fig.tight_layout(pad=0.8)
+    return fig
+
+
+def plot_rates(rankingstat):
+    fig = figure.Figure()
+    FigureCanvas(fig)
+    fig.set_size_inches((6.0, 6.0))
+    axes0 = fig.add_subplot(2, 2, 1)
+    axes1 = fig.add_subplot(2, 2, 2)
+    axes2 = fig.add_subplot(2, 2, 3)
+    axes3 = fig.add_subplot(2, 2, 4)
+
+    # singles counts
+    labels = []
+    sizes = []
+    colours = []
+    for instrument, count in sorted(
+        rankingstat.terms["P_of_tref_Dh"].triggerrates.counts.items()
+    ):
+        labels.append("%s\n(%d)" % (instrument, count))
+        sizes.append(count)
+        colours.append(plotutil.colour_from_instruments((instrument,)))
+    axes0.pie(
+        sizes,
+        labels=labels,
+        colors=colours,
+        autopct="%.3g%%",
+        pctdistance=0.4,
+        labeldistance=0.8,
+    )
+    axes0.set_title("Trigger Counts")
+
+    # singles rates
+    labels = []
+    sizes = []
+    colours = []
+    for instrument, rate in sorted(
+        rankingstat.terms["P_of_tref_Dh"].triggerrates.densities.items()
+    ):
+        labels.append("%s\n(%g Hz)" % (instrument, rate))
+        sizes.append(rate)
+        colours.append(plotutil.colour_from_instruments((instrument,)))
+    axes1.pie(
+        sizes,
+        labels=labels,
+        colors=colours,
+        autopct="%.3g%%",
+        pctdistance=0.4,
+        labeldistance=0.8,
+    )
+    axes1.set_title(r"Mean Trigger Rates (per live-time)")
+
+    # live time
+    labels = []
+    sizes = []
+    colours = []
+    seglists = rankingstat.terms["P_of_tref_Dh"].triggerrates.segmentlistdict()
+    for instruments in sorted(
+        rankingstat.terms["P_of_tref_Dh"].coinc_rates.all_instrument_combos,
+        key=lambda instruments: sorted(instruments),
+    ):
+        livetime = float(
+            abs(
+                seglists.intersection(instruments)
+                - seglists.union(frozenset(seglists) - instruments)
+            )
+        )
+        labels.append("%s\n(%g s)" % (", ".join(sorted(instruments)), livetime))
+        sizes.append(livetime)
+        colours.append(plotutil.colour_from_instruments(instruments))
+    axes2.pie(
+        sizes,
+        labels=labels,
+        colors=colours,
+        autopct="%.3g%%",
+        pctdistance=0.4,
+        labeldistance=0.8,
+    )
+    axes2.set_title("Live-time")
+
+    # projected background counts
+    labels = []
+    sizes = []
+    colours = []
+    # FIXME: make sure this sort works
+    for instruments, count in sorted(
+        rankingstat.candidate_count_model("noise").items(),
+        key=lambda instruments: sorted(instruments[0]),
+    ):
+        labels.append("%s\n(%d)" % (", ".join(sorted(instruments)), count))
+        sizes.append(count)
+        colours.append(plotutil.colour_from_instruments(instruments))
+    axes3.pie(
+        sizes,
+        labels=labels,
+        colors=colours,
+        autopct="%.3g%%",
+        pctdistance=0.4,
+        labeldistance=0.8,
+    )
+    axes3.set_title(
+        r"Expected Background Candidate Counts\\ (before $\ln \mathcal{L}$ cut)",
+        loc="center",
+    )
+
+    fig.tight_layout(pad=0.8)
     return fig
