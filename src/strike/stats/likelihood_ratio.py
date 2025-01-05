@@ -2802,6 +2802,15 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
             process.set_end_time_now()
         ligolw_utils.write_url(xmldoc, url, verbose=verbose)
 
+    def save_fileobj(self, fileobj, process_name=None, process_params=None):
+        xmldoc = self.to_xml()
+        if process_name is not None and process_params is not None:
+            process = ligolw_process.register_to_xmldoc(
+                xmldoc, process_name, process_params
+            )
+            process.set_end_time_now()
+        ligolw_utils.write_fileobj(xmldoc, fileobj)
+
     @classmethod
     def fake(cls, instruments):
         from strike.stats import horizonhistory, trigger_rate
