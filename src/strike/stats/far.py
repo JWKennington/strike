@@ -2,7 +2,7 @@
 
 # Copyright (C) 2011--2014  Kipp Cannon, Chad Hanna, Drew Keppel
 # Copyright (C) 2013  Jacob Peoples
-# Copyright (C) 2024 Leo Tsukada
+# Copyright (C) 2024 Leo Tsukada, Prathamesh Joshi
 
 
 #
@@ -26,6 +26,7 @@ import itertools
 import math
 import multiprocessing
 import random
+import scipy
 import sys
 import time
 
@@ -90,6 +91,9 @@ def binned_log_likelihood_ratio_rates_from_samples(
 
 class RankingStatPDF(object):
     ligo_lw_name_suffix = "strike_rankingstatpdf"
+    extinction_fitting_limits = (1 / 2.0, 1 / 100.0)
+    # extinction curve fitting is done for the range of LRs
+    # corresponding to the 1/2 and 1/100 point of the zl CCDF
 
     #
     # Default content handler for loading LnLikelihoodRatio objects from XML
@@ -172,6 +176,11 @@ class RankingStatPDF(object):
                 specific set of templates"
             )
         self.template_ids = rankingstat.template_ids
+
+        # the sum of noise counts may change due to first-round-extinction,
+        # so store the sum of counts before extinction in a different variable.
+        # This will be used for checking the health of the PDF
+        self.noise_counts_before_extinction = 0
 
         #
         # bailout used by codes that want all-zeros histograms
@@ -268,6 +277,7 @@ class RankingStatPDF(object):
             / self.signal_lr_lnpdf.array.sum()
         )
         self.signal_lr_lnpdf.normalize()
+        self.noise_counts_before_extinction = self.noise_lr_lnpdf.array.sum()
 
     def copy(self):
         new = self.__class__(None)
@@ -276,6 +286,7 @@ class RankingStatPDF(object):
         new.zero_lag_lr_lnpdf = self.zero_lag_lr_lnpdf.copy()
         new.segments = type(self.segments)(self.segments)
         new.template_ids = self.template_ids
+        new.noise_counts_before_extinction = self.noise_counts_before_extinction
         return new
 
     def collect_zero_lag_rates(self, database):
@@ -323,98 +334,83 @@ class RankingStatPDF(object):
         # templates are the same then the segments must be disjoint
         self.segments += other.segments
         self.template_ids |= other.template_ids
+        self.noise_counts_before_extinction += other.noise_counts_before_extinction
         return self
 
-    def new_with_extinction(self):
-        self = self.copy()
+    def ready_for_extinction(self):
+        # ensure we have sufficient zerolag and noise samples before attempting the extinction curve fit
+        # none of the checks below should evaluate to True even with a small amount of zerolag and noise
+        # samples. They should only evaluate to True at the start of an online analysis
+        bg = self.noise_lr_lnpdf.copy().array
+        fg = self.zero_lag_lr_lnpdf.copy().array
+        bg[:10] = 0.0
+        fg[:10] = 0.0
+        if fg.sum() == 0 or bg.sum() == 0:
+            return False
 
-        # the probability that an event survives clustering is the
-        # probability that no event with a higher value of the
-        # ranking statistic is within +/- dt of the event in
-        # question.  .noise_lr_lnpdf.count contains an accurate
-        # model of the counts of pre-clustered events in each
-        # ranking statistic bin, but we know the events are not
-        # independent and so the total number of them cannot be
-        # used to form a Poisson rate for the purpose of computing
-        # the probability we desire.  it has been found,
-        # empirically, that if the CCDF of pre-clustered background
-        # event counts is raised to some power and the clustering
-        # survival probability computed from that as though it were
-        # the CCDF of a Poisson process with some effective mean
-        # event rate, the result is a very good model for the
-        # post-clustering distribution of ranking statistics.  we
-        # have two unknown parameters:  the power to which to raise
-        # the pre-clustered ranking statistic's CCDF, and the mean
-        # event rate to assume.  we solve for these parameters by
-        # fitting to the observed zero-lag ranking statistic
-        # histogram
+        fg_ccdf = numpy.cumsum(fg[::-1])[::-1]
+        ix_min = (fg_ccdf < fg_ccdf[0] * self.extinction_fitting_limits[0]).argmax()
+        ix_max = (fg_ccdf < fg_ccdf[0] * self.extinction_fitting_limits[1]).argmax()
+        if ix_min == ix_max:
+            return False
+
+        if fg[ix_min : ix_max + 1].sum() == 0 or bg[ix_min : ix_max + 1].sum() == 0:
+            return False
+
+        if (fg_ccdf[ix_min : ix_max + 1] == 0).any():
+            # log will evaluate to -inf, and the curve fitting will crash
+            return False
+
+        return True
+
+    def new_with_extinction(self, verbose=False):
+        self = self.copy()
 
         x = self.noise_lr_lnpdf.bins[0].centres()
         assert (x == self.zero_lag_lr_lnpdf.bins[0].centres()).all()
 
-        # some candidates are rejected by the ranking statistic,
-        # causing there to be a spike in the zero-lag density at ln
-        # L = -inf.  if enough candidates get rejected this spike
-        # becomes the mode of the PDF which messes up the mask
-        # constructed below for the fit.  we zero the first 40 bins
-        # here to prevent that from happening (assume density
-        # estimation kernel = 4 bins wide, with 10 sigma impulse
-        # length)
-        zl_counts = self.zero_lag_lr_lnpdf.array.copy()
-        zl_counts[:40] = 0.0
-        if not zl_counts.any():
-            raise ValueError("zero-lag counts are all zero")
+        # FIXME: Add comprehensive explanation about the extinction model
 
-        # get the noise counts
-        noise_counts = self.noise_lr_lnpdf.array.copy()
+        bg = self.noise_lr_lnpdf.array
+        fg = self.zero_lag_lr_lnpdf.array
 
-        # get the zerolag counts.
-        # we model the tail of the distribution - top 0.1 - 1% - where
-        # clustering only effects the result at a < 1% level.
-        if zl_counts.sum() < 100 * 100:
-            tail_zl_counts = zl_counts.sum() * 0.99
-        else:
-            tail_zl_counts = zl_counts.sum() - 100
-        onepercent = zl_counts.cumsum().searchsorted(tail_zl_counts)
+        # zero out the beginning bins of each because they are notoriously bad and should just be ignored
+        bg[:10] = 0.0
+        fg[:10] = 0.0
 
-        # normalize the counts
-        noise_counts /= noise_counts.sum()
-        zl_counts /= zl_counts.sum()
+        # fitting is done between ix_min and ix_max
+        fg_ccdf = numpy.cumsum(fg[::-1])[::-1]
+        ix_min = (fg_ccdf < fg_ccdf[0] * self.extinction_fitting_limits[0]).argmax()
+        ix_max = (fg_ccdf < fg_ccdf[0] * self.extinction_fitting_limits[1]).argmax()
 
-        # compute survival probability
-        norm = zl_counts[onepercent] / noise_counts[onepercent]
-        zl_counts[onepercent:] = 0
-        noise_counts[onepercent:] = 0
-        survival_probability = zl_counts / noise_counts
-        survival_probability[onepercent:] = norm
-        survival_probability[numpy.isnan(survival_probability)] = 0.0
+        bgtotal = bg[ix_min : ix_max + 1].sum()
+        bg_ccdf = numpy.cumsum(bg[::-1])[::-1] / bgtotal
 
-        # apply to background counts and signal counts
-        self.noise_lr_lnpdf.array *= survival_probability
+        # define a function for the extincted bg for scipy.optimize.curve_fit to call
+        def bg_ccdf_extinct_func(idx, c, A):
+            return numpy.log(A * bgtotal / c) + numpy.log1p(
+                -numpy.exp(-1 * bg_ccdf[idx] * c)
+            )
+
+        # find the best fit c for extinction
+        c = scipy.optimize.curve_fit(
+            bg_ccdf_extinct_func,
+            range(ix_min, ix_max + 1),
+            numpy.log(fg_ccdf[ix_min : ix_max + 1]),
+            bounds=[0, numpy.inf],
+            sigma=numpy.sqrt(1 / (bg_ccdf[ix_min : ix_max + 1] * bgtotal)),
+        )  # , maxfev = 5000)
+        if verbose:
+            print(
+                f"Best value of c is {c[0][0]}, A is {c[0][1]} with covariance {c[1]}",
+                file=sys.stderr,
+            )
+
+        # calculate the extincted PDF
+        bg_pdf_extinct = c[0][1] * bg * numpy.exp(-1 * bg_ccdf * c[0][0])
+
+        self.noise_lr_lnpdf.array = bg_pdf_extinct
         self.noise_lr_lnpdf.normalize()
-        self.signal_lr_lnpdf.array *= survival_probability
-        self.signal_lr_lnpdf.normalize()
-
-        #
-        # never allow PDFs that have had the extinction model
-        # applied to be written to disk:  on-disk files must only
-        # ever provide the original data.  forbid PDFs that have
-        # been extincted from being re-extincted.
-        #
-
-        def new_with_extinction(*args, **kwargs):
-            raise NotImplementedError(
-                "re-extincting an extincted RankingStatPDF object is forbidden"
-            )
-
-        self.new_with_extinction = new_with_extinction
-
-        def to_xml(*args, **kwargs):
-            raise NotImplementedError(
-                "writing extincted RankingStatPDF object to disk is forbidden"
-            )
-
-        self.to_xml = to_xml
 
         return self
 
@@ -422,7 +418,7 @@ class RankingStatPDF(object):
         # do we believe the PDFs are sufficiently well-defined to
         # compute FAPs and FARs?
         health = min(
-            self.noise_lr_lnpdf.array.sum() / 1000000.0,
+            self.noise_counts_before_extinction / 1000000.0,
             self.zero_lag_lr_lnpdf.array.sum() / 1000.0,
         )
         with tqdm(
@@ -472,6 +468,15 @@ class RankingStatPDF(object):
         self.template_ids = frozenset(
             map(int, ligolw_param.get_pyvalue(xml, "template_ids").split(","))
         )
+        try:
+            self.noise_counts_before_extinction = ligolw_param.get_pyvalue(
+                xml, "noise_counts_before_extinction"
+            )
+        except ValueError:
+            # the PDF was using the old extinction model
+            # in which case noise_counts_before_extinction
+            # is the same as the sum of the noise array
+            self.noise_counts_before_extinction = self.noise_lr_lnpdf.array.sum()
         return self
 
     def to_xml(self, name=LIGOLW_BASE_NAME):
@@ -496,6 +501,12 @@ class RankingStatPDF(object):
                 ",".join(
                     "%d" % template_id for template_id in sorted(self.template_ids)
                 ),
+            )
+        )
+        xml.appendChild(
+            ligolw_param.Param.from_pyvalue(
+                "noise_counts_before_extinction",
+                int(self.noise_counts_before_extinction),
             )
         )
         return xml
@@ -535,10 +546,10 @@ class FAPFAR(object):
         # save the livetime
         self.livetime = float(abs(rankingstatpdf.segments))
 
-        # set the rate normalization LR threshold to be the mode of
-        # the zero-lag LR distribution.  NOTE: this is a hack to
+        # set the rate normalization LR threshold to be the lower
+        # index of extinction fitting. NOTE: this is a hack to
         # work around the extinction model's inability to model the
-        # rate of extremely low significance events.  if the
+        # rate of extremly low significance events.  if the
         # extinction model can ever be made to model the observed
         # candidate rate at all ranking statistic values then this
         # threshold nonsense can be removed.  NOTE: some candidates
@@ -550,8 +561,12 @@ class FAPFAR(object):
         # we need to reproduce here when picking the threshold
         # above which we believe the noise model to be correct
         zl = rankingstatpdf.zero_lag_lr_lnpdf.copy()
-        zl.array[:40] = 0.0
-        (rate_normalization_lr_threshold,) = zl.argmax()
+        zl.array[:10] = 0.0
+        zl_ccdf = numpy.cumsum(zl.array[::-1])[::-1]
+        ix_min = (
+            zl_ccdf < zl_ccdf[0] * RankingStatPDF.extinction_fitting_limits[0]
+        ).argmax()
+        rate_normalization_lr_threshold = zl.centres()[0][ix_min]
 
         # record trials factor, with safety checks
         counts = rankingstatpdf.zero_lag_lr_lnpdf.count
