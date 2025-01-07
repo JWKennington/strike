@@ -2081,7 +2081,11 @@ class LnLRDensityCL(object):
         # trigger_rates are static in frankenstein instance.
         return type(self)(
             **{
-                k: v.copy() if not frankenstein or k in ["P_of_SNR_chisq", "P_of_Template"] else v
+                k: (
+                    v.copy()
+                    if not frankenstein or k in ["P_of_SNR_chisq", "P_of_Template"]
+                    else v
+                )
                 for k, v in self.terms.items()
             }
         )
