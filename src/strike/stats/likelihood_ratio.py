@@ -2073,15 +2073,15 @@ class LnLRDensityCL(object):
             term.train_signal(event, **kwargs)
 
     def copy(self, frankenstein=False):
-        # FIXME : Technically, counts_by_template_ids in P_of_template term can
-        # be copied for a frankenstein instance, but its signal contamination
-        # *shouldn't* be as severe as the SNR-chisq term, so we just leave its
-        # pointer here so that it will be sync-ed instanteneously. Also, this
-        # way is consistent with what is in gstlal given counts_by_template_ids
-        # is a new thing in strike.
+        # NOTE : "P_of_template" term needs to be copied for a frankenstein
+        # instance, because its counts_by_template_ids data is subject to change
+        # during finish() and further change in the original data after finish()
+        # is not allowed by defnition.  Also, this way is consistent with the
+        # idea that any data-driven data product except horizon_history and
+        # trigger_rates are static in frankenstein instance.
         return type(self)(
             **{
-                k: v.copy() if not frankenstein or k == "P_of_SNR_chisq" else v
+                k: v.copy() if not frankenstein or k in ["P_of_SNR_chisq", "P_of_Template"] else v
                 for k, v in self.terms.items()
             }
         )
