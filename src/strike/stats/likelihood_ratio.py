@@ -2072,8 +2072,19 @@ class LnLRDensityCL(object):
         for term in self.terms.values():
             term.train_signal(event, **kwargs)
 
-    def copy(self):
-        return type(self)(**{k: v.copy() for k, v in self.terms.items()})
+    def copy(self, frankenstein=False):
+        # FIXME : Technically, counts_by_template_ids in P_of_template term can
+        # be copied for a frankenstein instance, but its signal contamination
+        # *shouldn't* be as severe as the SNR-chisq term, so we just leave its
+        # pointer here so that it will be sync-ed instanteneously. Also, this
+        # way is consistent with what is in gstlal given counts_by_template_ids
+        # is a new thing in strike.
+        return type(self)(
+            **{
+                k: v.copy() if not frankenstein or k == "P_of_SNR_chisq" else v
+                for k, v in self.terms.items()
+            }
+        )
 
     def create_plots(self, **kwargs):
         figs_dict = {}
@@ -2626,8 +2637,8 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
         super(LnLikelihoodRatio, self).__iadd__(other)
         return self
 
-    def copy(self):
-        new = super(LnLikelihoodRatio, self).copy()
+    def copy(self, frankenstein=False):
+        new = super(LnLikelihoodRatio, self).copy(frankenstein=frankenstein)
         new.template_ids = new.terms["P_of_Template"].template_ids
         new.min_instruments = new.terms["P_of_Template"].min_instruments
         new.idq_file = new.terms["P_of_Template"].idq_file
