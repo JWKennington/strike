@@ -630,7 +630,7 @@ class P_of_tref_given_Template(PFactor):
         )
         # FIXME : currently ifo combo is assumed to be fixed for simplicity but
         # needs to be fixed in the future.
-        out["t_ref"], rates, _ = self.t_and_rate_gen()
+        out["t_ref"], rates, lnP_t = self.t_and_rate_gen()
         if len([rate for rate in rates.values() if rate > 0]) < self.min_instruments:
             raise ValueError(
                 f"The number of instrument with nonzero trigger rate at the time of a drawn trigger ({out['t_ref']}) is less than min_instrument={self.min_instruments}"
@@ -648,6 +648,7 @@ class P_of_tref_given_Template(PFactor):
             out["segments"], template_id=out["template_id"]
         )
         out["triggers_per_sec"] = self.compute_triggers_per_sec(out["segments"])
+        out["lnP_t"] = lnP_t
         return out
 
     def setup_paramgen(self):
@@ -834,6 +835,10 @@ class P_of_ifos_given_tref(PFactor):
         ]
 
     def draw_random_param(self, **kwargs):
+
+        def nCk(n, k):
+            return math.factorial(n) // math.factorial(k) // math.factorial(n - k)
+
         out = kwargs.copy()
         assert "instruments" not in out
         # FIXME : currently ifo combo is assumed to be fixed for simplicity but
@@ -844,6 +849,10 @@ class P_of_ifos_given_tref(PFactor):
             if triggerrate > 0
         )
         k = self.random_randint(self.min_instruments, len(on_instruments))
+        out["lnP_instruments"] = -math.log(
+            (len(on_instruments) - self.min_instruments + 1)
+            * nCk(len(on_instruments), k)
+        )
         out["instruments"] = frozenset(self.random_sample(on_instruments, k))
         return out
 
@@ -978,17 +987,18 @@ class P_of_dt_dphi_given_tref_Template(PFactor):
             )
             for instrument in kwargs["instruments"]
         }
-        out["dt"] = {
-            instrument: (
-                self.uniform(
-                    -snglcoinc.light_travel_time(instrument, instrument_ref),
-                    snglcoinc.light_travel_time(instrument, instrument_ref),
-                )
-                if instrument != instrument_ref
-                else 0.0
-            )
-            for instrument in kwargs["instruments"]
-        }
+        # out["dt"] = {
+        #    instrument: (
+        #        self.uniform(
+        #            -snglcoinc.light_travel_time(instrument, instrument_ref),
+        #            snglcoinc.light_travel_time(instrument, instrument_ref),
+        #        )
+        #        if instrument != instrument_ref
+        #        else 0.0
+        #    )
+        #    for instrument in kwargs["instruments"]
+        # }
+        out["dt"] = self.t_offsets_gen[kwargs["instruments"]]()
 
         # FIXME: we keep these machinery for the future when we start taking
         # into account.
@@ -998,6 +1008,10 @@ class P_of_dt_dphi_given_tref_Template(PFactor):
     def setup_paramgen(self):
         super(P_of_dt_dphi_given_tref_Template, self).setup_paramgen()
         self.uniform = random.uniform
+        self.t_offsets_gen = dict(
+            (instruments, self.coinc_rates.plausible_toas(instruments).__next__)
+            for instruments in self.coinc_rates.all_instrument_combos
+        )
 
     def __iadd__(self, other):
         super(P_of_dt_dphi_given_tref_Template, self).__iadd__(other)
@@ -1144,11 +1158,11 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
     #
     # range of SNRs covered by this object
     #
-    snr_min = 1e-5
-    snr_max = 300
-    netsnr_max = 1000
-    chi2_over_snr2_min = 1e-5
-    chi2_over_snr2_max = 1e20
+    snr_min = 4
+    snr_max = 1e9
+    # netsnr_max = 1000
+    chi2_over_snr2_min = 1e-10
+    chi2_over_snr2_max = 1e10
 
     #
     # SNR, \chi^2 binning definition
@@ -1297,15 +1311,18 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
             or "chi2s_over_snr2s" not in out
             or "combochi2s_over_snr2s" not in out
         )
-        for chi_type in ["chi", "combochi"]:
+        # for chi_type in ["chi", "combochi"]:
+        for chi_type in ["chi",]:
             out["snrs"] = {}
             out[f"{chi_type}2s_over_snr2s"] = {}
+            out["lnP_param"] = 0
             for instrument in out["instruments"]:
                 key = f"{instrument}_snr_{chi_type}"
                 (
                     out["snrs"][instrument],
                     out[f"{chi_type}2s_over_snr2s"][instrument],
                 ), lnP = self.snrchi2gens[key]()
+                out["lnP_param"] += lnP
         return out
 
     def setup_paramgen(self):
@@ -2111,7 +2128,13 @@ class LnLRDensityCL(object):
         kwargs = {}
         for term in self.terms.values():
             kwargs.update(term.draw_random_param(**kwargs))
-        return (), kwargs, self.denominator(**kwargs)
+        lnP_params = (
+            kwargs["lnP_param"]
+            + kwargs["lnP_t"]
+            + kwargs["lnP_instruments"]
+            - math.log(len(self.template_ids))
+        )
+        return (), kwargs, lnP_params
 
     def random_signal_params(self):
         kwargs = {}
