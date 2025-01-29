@@ -41,7 +41,11 @@ from ligo.segments import utils as segmentsUtils
 from scipy import interpolate
 from tqdm import tqdm
 
+from tqdm import tqdm
+
 from strike import stats as gstlalstats
+from strike import utilities as strikeutils
+from strike.plots import stats as plotstats
 from strike.stats import likelihood_ratio
 
 LIGOLW_BASE_NAME = "strike_stats"
@@ -170,6 +174,7 @@ class RankingStatPDF(object):
         self.segments = segmentsUtils.vote(
             rankingstat.segmentlists.values(), rankingstat.min_instruments
         )
+        self.instruments = rankingstat.instruments
         if rankingstat.template_ids is None:
             raise ValueError(
                 "cannot be initialized from a RankingStat that is not for a\
@@ -288,6 +293,49 @@ class RankingStatPDF(object):
         new.template_ids = self.template_ids
         new.noise_counts_before_extinction = self.noise_counts_before_extinction
         return new
+
+    def create_plots(
+        self,
+        zerolag_stats=None,
+        is_open_box=True,
+        save=False,
+        savedir="",
+        seg=None,
+        output_format="png",
+        verbose=False,
+    ):
+        figs_dict = {}
+        if seg is None:
+            seg = self.segments.extent()
+        fapfar = FAPFAR(self)
+        if zerolag_stats is not None:
+            # NOTE : add plotting method name to populate more zerolag-related
+            # plots
+            plot_types = ("plot_rate_vs_ifar", "plot_rate_vs_lnlr")
+            for plot_type in plot_types:
+                plot_func = getattr(plotstats, plot_type)
+                zerolag_key = plot_type.split("_")[-1]
+                filename = plot_type.upper()
+                if is_open_box:
+                    filename += "_OPEN_BOX"
+                plotname = strikeutils.T050017_filename(
+                    "".join(sorted(self.instruments)),
+                    filename,
+                    seg,
+                    output_format,
+                    path=savedir,
+                )
+                fig = plot_func(
+                    zerolag_stats[zerolag_key], fapfar, is_open_box=is_open_box
+                )
+                figs_dict[plotname] = fig
+            if verbose:
+                print(f"Generating {plotname} ...")
+            if save:
+                fig.savefig(plotname)
+                if verbose:
+                    print(f"Saving {plotname} ...")
+        return figs_dict
 
     def collect_zero_lag_rates(self, database):
 
@@ -469,6 +517,15 @@ class RankingStatPDF(object):
             map(int, ligolw_param.get_pyvalue(xml, "template_ids").split(","))
         )
         try:
+            self.instruments = lsctables.instrumentsproperty.get(
+                ligolw_param.get_pyvalue(xml, "instruments")
+            )
+        except ValueError:
+            # for backward compatibility with old file format without
+            # instruments saved
+            self.instruments = frozenset(("H1", "L1", "V1"))
+
+        try:
             self.noise_counts_before_extinction = ligolw_param.get_pyvalue(
                 xml, "noise_counts_before_extinction"
             )
@@ -501,12 +558,6 @@ class RankingStatPDF(object):
                 ",".join(
                     "%d" % template_id for template_id in sorted(self.template_ids)
                 ),
-            )
-        )
-        xml.appendChild(
-            ligolw_param.Param.from_pyvalue(
-                "noise_counts_before_extinction",
-                int(self.noise_counts_before_extinction),
             )
         )
         return xml
