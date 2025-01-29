@@ -13,14 +13,17 @@
 # =============================================================================
 #
 
+import bisect
 import math
 import warnings
 
-import matplotlib
 import numpy
-from lalburst.snglcoinc import light_travel_time
-from matplotlib import figure, pyplot
+import matplotlib
+from matplotlib import pyplot
+from matplotlib import figure
 from matplotlib.backends.backend_agg import FigureCanvasAgg as FigureCanvas
+
+from lalburst.snglcoinc import light_travel_time
 
 from strike.plots import util as plotutil
 
@@ -37,15 +40,6 @@ matplotlib.rcParams.update(
         "text.usetex": True,
     }
 )
-
-
-def init_plot(figsize):
-    fig = figure.Figure()
-    FigureCanvas(fig)
-    fig.set_size_inches(figsize)
-    axes = fig.gca()
-
-    return fig, axes
 
 
 def plot_snr_chi_pdf(
@@ -121,7 +115,7 @@ def plot_snr_chi_pdf(
     y = y[binnedarray.bins[xlo:xhi, ylo:yhi][1]]
     z = z[binnedarray.bins[xlo:xhi, ylo:yhi]]
 
-    fig, axes = init_plot((8.0, 8.0 / plotutil.golden_ratio))
+    fig, axes = plotutil.init_plot()
     if which == "LR":
         norm = matplotlib.colors.Normalize(vmin=-80.0, vmax=+200.0)
         levels = numpy.linspace(-80.0, +200, 141)
@@ -177,20 +171,20 @@ def plot_snr_chi_pdf(
         label = "_{\mathrm{combo}}"  # noqa : W 605
     else:
         label = ""
-    axes.set_ylabel(r"$\chi%s^{2} / \mathrm{SNR}^{2}$" % label)
+    axes.set_ylabel(r"$\xi%s^{2} / \mathrm{SNR}^{2}$" % label)
     if tag.lower() in ("signal",):
         axes.set_title(
-            r"$\ln P(\chi%s^{2} / \mathrm{SNR}^{2} | \mathrm{SNR}, \mathrm{%s})$ in %s"
+            r"$\ln P(\xi%s^{2} / \mathrm{SNR}^{2} | \mathrm{SNR}, \mathrm{%s})$ in %s"
             % (label, tag.lower(), instrument)
         )
     elif tag.lower() in ("noise", "candidates"):
         axes.set_title(
-            r"$\ln P(\mathrm{SNR}, \chi%s^{2} / \mathrm{SNR}^{2} | \mathrm{%s})$ in %s"
+            r"$\ln P(\mathrm{SNR}, \xi%s^{2} / \mathrm{SNR}^{2} | \mathrm{%s})$ in %s"
             % (label, tag.lower(), instrument)
         )
     elif tag.lower() in ("lr",):
         axes.set_title(
-            r"$\ln P(\chi%s^{2} / \mathrm{SNR}^{2} | \mathrm{SNR}, \mathrm{signal} ) / P(\mathrm{SNR}, \chi%s^{2} / \mathrm{SNR}^{2} | \mathrm{noise})$ in %s"  # noqa E501
+            r"$\ln P(\xi%s^{2} / \mathrm{SNR}^{2} | \mathrm{SNR}, \mathrm{signal} ) / P(\mathrm{SNR}, \xi%s^{2} / \mathrm{SNR}^{2} | \mathrm{noise})$ in %s"  # noqa E501
             % (label, label, instrument)
         )
     else:
@@ -265,7 +259,7 @@ def plot_likelihood_ratio_ccdf(
     xlo, xhi = xlohi
     assert xlo < xhi
 
-    fig, axes = init_plot((8.0, 8.0 / plotutil.golden_ratio))
+    fig, axes = plotutil.init_plot((8.0, 8.0 / plotutil.golden_ratio))
 
     x = numpy.linspace(xlo, xhi, int(math.ceil(xhi - xlo)) * 8)
     axes.semilogy(x, fapfar.fap_from_rank(x), color="k")
@@ -306,7 +300,7 @@ def plot_likelihood_ratio_ccdf(
 
 def plot_horizon_distance_vs_time(rankingstat, tlohi, masses=(1.4, 1.4), tref=None):
     tlo, thi = tlohi
-    fig, axes = init_plot((8.0, 8.0 / plotutil.golden_ratio))
+    fig, axes = plotutil.init_plot((8.0, 8.0 / plotutil.golden_ratio))
     axes.xaxis.set_major_locator(matplotlib.ticker.MultipleLocator(1800.0))
     axes.yaxis.set_minor_locator(matplotlib.ticker.MultipleLocator(15.0))
     axes.yaxis.set_major_locator(matplotlib.ticker.MultipleLocator(100.0))
@@ -451,4 +445,266 @@ def plot_rates(rankingstat):
     )
 
     fig.tight_layout(pad=0.8)
+    return fig
+
+
+def plot_rate_vs_ifar(ifar, fapfar, is_open_box=False, stair_steps=False):
+    title = r"Event Count vs.\ Inverse False-Alarm Rate Threshold"
+    if not is_open_box:
+        title += r" (Closed Box)"
+    fig, axes = plotutil.init_plot(
+        x_label=r"Inverse False-Alarm Rate (s)",
+        y_label=r"Number of Events",
+        title=title,
+    )
+    expected_count_y = numpy.logspace(-7, numpy.log10(len(ifar)), 100)
+    expected_count_x = fapfar.livetime / expected_count_y
+    axes.loglog()
+
+    # determine plot limits
+    ifar = numpy.sort(ifar)[::-1]
+    xlim = (fapfar.livetime / fapfar.count_above_threshold, fapfar.livetime / 1e-4)
+    xlim = max(ifar.min(), xlim[0]), max(
+        2.0 ** math.ceil(math.log(ifar.max(), 2.0)), xlim[1]
+    )
+    ylim = 0.001, (
+        10.0
+        ** math.ceil(
+            math.log10(
+                expected_count_y[::-1][
+                    bisect.bisect_right(expected_count_x[::-1], xlim[0])
+                ]
+            )
+        )
+        if xlim[0] is not None
+        else None
+    )
+
+    # background. stair_steps option makes the background
+    # stair-step-style like the observed counts
+    if stair_steps:
+        expected_count_x = expected_count_x.repeat(2)[1:]
+        expected_count_y = expected_count_y.repeat(2)[:-1]
+    (line1,) = axes.plot(expected_count_x, expected_count_y, "k--", linewidth=1)
+
+    # error bands
+    expected_count_x = numpy.concatenate((expected_count_x, expected_count_x[::-1]))
+    (line2,) = axes.fill(
+        expected_count_x,
+        plotutil.sigma_region(expected_count_y, 3.0).clip(*ylim),
+        alpha=0.25,
+        facecolor=[0.75, 0.75, 0.75],
+    )
+    (line3,) = axes.fill(
+        expected_count_x,
+        plotutil.sigma_region(expected_count_y, 2.0).clip(*ylim),
+        alpha=0.25,
+        facecolor=[0.5, 0.5, 0.5],
+    )
+    (line4,) = axes.fill(
+        expected_count_x,
+        plotutil.sigma_region(expected_count_y, 1.0).clip(*ylim),
+        alpha=0.25,
+        facecolor=[0.25, 0.25, 0.25],
+    )
+
+    # zero-lag
+    N = numpy.arange(1.0, len(ifar) + 1.0, dtype="double")
+    (line5,) = axes.plot(ifar.repeat(2)[1:], N.repeat(2)[:-1], "k", linewidth=2)
+
+    # legend
+    labels = [
+        r"Expected, $\langle N \rangle$",
+        r"$\pm\sqrt{\langle N \rangle}$",
+        r"$\pm 2\sqrt{\langle N \rangle}$",
+        r"$\pm 3\sqrt{\langle N \rangle}$",
+    ]
+    if is_open_box:
+        axes.legend(
+            (line5, line1, line4, line3, line2),
+            tuple(["Observed"] + labels),
+            loc="upper right",
+        )
+    else:
+        axes.legend(
+            (line5, line1, line4, line3, line2),
+            tuple([r"Observed (time shifted)"] + labels),
+            loc="upper right",
+        )
+
+    # adjust bounds of plot
+    axes.set_xlim(xlim)
+    axes.set_ylim(ylim)
+
+    return fig
+
+
+def plot_rate_vs_lnlr(lnlr, fapfar, is_open_box):
+    title = r"Event Count vs.\ Ranking Statistic Threshold"
+    if not is_open_box:
+        title += r" (Closed Box)"
+    fig, axes = plotutil.init_plot(
+        x_label=r"$\ln \mathcal{L}$ Threshold",
+        y_label=r"Number of Events $\geq \ln \mathcal{L}$",
+        title=title,
+    )
+    axes.semilogy()
+
+    # plot limits and expected counts
+    def expected_count(lr):
+        return fapfar.far_from_rank(lr) * fapfar.livetime
+
+    lnlr = numpy.sort(lnlr)[::-1]
+    xlim = max(lnlr.min(), fapfar.minrank), max(2.0 * math.ceil(lnlr.max() / 2.0), 30.0)
+    ylim = 0.001, 10.0 ** math.ceil(math.log10(expected_count(xlim[0])))
+
+    # expected count curve
+    expected_count_x = numpy.linspace(xlim[0], xlim[1], 10000)
+    expected_count_y = list(map(expected_count, expected_count_x))
+    (line1,) = axes.plot(expected_count_x, expected_count_y, "k--", linewidth=1)
+
+    # error bands
+    expected_count_x = numpy.concatenate((expected_count_x, expected_count_x[::-1]))
+    (line2,) = axes.fill(
+        expected_count_x,
+        plotutil.sigma_region(expected_count_y, 3.0).clip(*ylim),
+        alpha=0.25,
+        facecolor=[0.75, 0.75, 0.75],
+    )
+    (line3,) = axes.fill(
+        expected_count_x,
+        plotutil.sigma_region(expected_count_y, 2.0).clip(*ylim),
+        alpha=0.25,
+        facecolor=[0.5, 0.5, 0.5],
+    )
+    (line4,) = axes.fill(
+        expected_count_x,
+        plotutil.sigma_region(expected_count_y, 1.0).clip(*ylim),
+        alpha=0.25,
+        facecolor=[0.25, 0.25, 0.25],
+    )
+
+    # zero-lag
+    if lnlr is not None:
+        N = numpy.arange(1.0, len(lnlr) + 1.0, dtype="double")
+        (line5,) = axes.plot(lnlr.repeat(2)[1:], N.repeat(2)[:-1], "k", linewidth=2)
+
+    # legend
+    labels = [
+        r"Noise Model, $\langle N \rangle$",
+        r"$\pm\sqrt{\langle N \rangle}$",
+        r"$\pm 2\sqrt{\langle N \rangle}$",
+        r"$\pm 3\sqrt{\langle N \rangle}$",
+    ]
+    if is_open_box:
+        axes.legend(
+            (line5, line1, line4, line3, line2),
+            tuple(["Observed"] + labels),
+            loc="upper right",
+        )
+    else:
+        axes.legend(
+            (line5, line1, line4, line3, line2),
+            tuple([r"Observed (time shifted)"] + labels),
+            loc="upper right",
+        )
+
+    # adjust bounds of plot
+    axes.set_xlim(xlim)
+    axes.set_ylim(ylim)
+
+    return fig
+
+
+#
+# FIXME : ported from gstlal, but this is not used without the timeshift
+# implemented in sgnl. Will revisit/clean up this once this is ready to be used.
+#
+
+
+def plot_rate_vs_background_lnL(zerolag_stats, background_stats, fapfar):
+    fig, axes = plotutil.init_plot(
+        x_label=r"$\ln \mathcal{L}$ Threshold",
+        y_label=r"Number of Events $\geq \ln \mathcal{L}$",
+    )
+    axes.semilogy()
+
+    # plot limits and expected counts
+    def expected_count(lr):
+        return fapfar.far_from_rank(lr) * fapfar.livetime
+
+    xlim = max(zerolag_stats.min(), fapfar.minrank), 2.0 * math.ceil(
+        min(max(zerolag_stats.max(), background_stats.max()), 200.0) / 2.0
+    )
+    ylim = 10.0 ** math.floor(
+        math.log10(expected_count(zerolag_stats.max()))
+    ), 10.0 ** math.ceil(math.log10(expected_count(xlim[0])))
+
+    axes.set_position((0.10, 0.12, 0.88, 0.78))
+    fig.suptitle(r"Event Count vs.\ Ranking Statistic Threshold")
+
+    # expected count curve
+    expected_count_x = numpy.linspace(xlim[0], xlim[1], 10000)
+    expected_count_y = list(map(expected_count, expected_count_x))
+    (line1,) = axes.plot(expected_count_x, expected_count_y, "k--", linewidth=1)
+
+    # time slide
+    N = numpy.arange(1.0, len(background_stats) + 1.0, dtype="double")
+    (line5,) = axes.plot(
+        background_stats.repeat(2)[1:], N.repeat(2)[:-1], "k", linewidth=2
+    )
+
+    # zero-lag
+    N = numpy.arange(1.0, len(zerolag_stats) + 1.0, dtype="double")
+    (line6,) = axes.plot(
+        zerolag_stats.repeat(2)[1:], N.repeat(2)[:-1], "r", linewidth=1
+    )
+
+    # legend
+    axes.legend(
+        (line1, line5, line6),
+        (r"Noise Model", r"Time-shifted Trial", r"Observed"),
+        loc="lower left",
+        handlelength=5,
+    )
+
+    # adjust bounds of plot
+    axes.set_xlim(xlim)
+    axes.set_ylim(ylim)
+
+    # build false-alarm probability labels
+    ax = axes.twiny()
+    ax.set_xlim(xlim)
+    ax.set_xlabel(
+        r"$P(\geq 1 \mathrm{candidate} | \mathrm{noise})$",
+        horizontalalignment="left",
+        position=(0.05, 1.02),
+        size="small",
+    )
+
+    if False:
+        label_rank_alpha = [
+            (None, xlim[0], None),  # left-edge of plot
+            (r"$1 \sigma$", fapfar.rank_from_fap(math.erfc(1.0 / math.sqrt(2.0))), 0.1),
+            (r"$2 \sigma$", fapfar.rank_from_fap(math.erfc(2.0 / math.sqrt(2.0))), 0.2),
+            (r"$3 \sigma$", fapfar.rank_from_fap(math.erfc(3.0 / math.sqrt(2.0))), 0.3),
+            (r"$4 \sigma$", fapfar.rank_from_fap(math.erfc(4.0 / math.sqrt(2.0))), 0.4),
+            (r"$5 \sigma$", fapfar.rank_from_fap(math.erfc(5.0 / math.sqrt(2.0))), 0.5),
+        ]
+    else:
+        label_rank_alpha = [
+            (None, xlim[0], None),  # left-edge of plot
+            (r"$10^{-1}$", fapfar.rank_from_fap(0.1), 0.1),
+            (r"$10^{-3}$", fapfar.rank_from_fap(0.001), 0.2),
+            (r"$10^{-6}$", fapfar.rank_from_fap(0.000001), 0.3),
+        ]
+
+    for (_, lo, _), (_, hi, alpha) in zip(label_rank_alpha[:-1], label_rank_alpha[1:]):
+        if hi < lo:  # can happen if xlim[0] > 1 sigma
+            continue
+        ax.axvspan(lo, hi, color="k", alpha=alpha)
+
+    ax.set_xticks([rank for (label, rank, _) in label_rank_alpha[1:]])
+    ax.set_xticklabels([label for (label, rank, _) in label_rank_alpha[1:]])
+
     return fig

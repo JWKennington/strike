@@ -8,6 +8,8 @@ import math
 import re
 
 import numpy
+from matplotlib import figure
+from matplotlib.backends.backend_agg import FigureCanvasAgg as FigureCanvas
 from matplotlib.colors import hex2color
 
 golden_ratio = (1.0 + math.sqrt(5.0)) / 2.0
@@ -35,6 +37,31 @@ def colour_from_instruments(
         # normalize
         colour /= colour.max()
     return colour
+
+
+def init_plot(x_label=None, y_label=None, title=None, width=165.0, aspect=golden_ratio):
+    #
+    # width is in mm, default aspect ratio is the golden ratio
+    #
+    fig = figure.Figure()
+    FigureCanvas(fig)
+    fig.set_size_inches(width / 25.4, width / 25.4 / aspect)
+    axes = fig.add_axes((0.1, 0.12, 0.875, 0.80))
+    axes.grid(True)
+    if x_label is not None:
+        axes.set_xlabel(x_label)
+    if y_label is not None:
+        axes.set_ylabel(y_label)
+    if title is not None:
+        axes.set_title(title)
+
+    return fig, axes
+
+
+def sigma_region(mean, nsigma):
+    return numpy.concatenate(
+        (mean - nsigma * numpy.sqrt(mean), (mean + nsigma * numpy.sqrt(mean))[::-1])
+    )
 
 
 #
