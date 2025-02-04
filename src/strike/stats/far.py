@@ -560,6 +560,13 @@ class RankingStatPDF(object):
                 ),
             )
         )
+        xml.appendChild(
+            ligolw_param.Param.from_pyvalue(
+                "noise_counts_before_extinction",
+                int(self.noise_counts_before_extinction),
+            )
+        )
+
         return xml
 
     @classmethod
