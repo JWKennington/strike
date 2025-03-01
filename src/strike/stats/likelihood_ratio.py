@@ -391,6 +391,7 @@ class P_of_Template(PFactor):
         out = kwargs.copy()
         assert "template_id" not in out
         out["template_id"] = self.random_sample(self.template_ids, k=1)[0]
+        out["lnP_params"] += -math.log(len(self.template_ids))
         return out
 
     def setup_paramgen(self):
@@ -648,7 +649,7 @@ class P_of_tref_given_Template(PFactor):
             out["segments"], template_id=out["template_id"]
         )
         out["triggers_per_sec"] = self.compute_triggers_per_sec(out["segments"])
-        out["lnP_t"] = lnP_t
+        out["lnP_params"] += lnP_t
         return out
 
     def setup_paramgen(self):
@@ -849,11 +850,11 @@ class P_of_ifos_given_tref(PFactor):
             if triggerrate > 0
         )
         k = self.random_randint(self.min_instruments, len(on_instruments))
-        out["lnP_instruments"] = -math.log(
+        out["instruments"] = frozenset(self.random_sample(on_instruments, k))
+        out["lnP_params"] += -math.log(
             (len(on_instruments) - self.min_instruments + 1)
             * nCk(len(on_instruments), k)
         )
-        out["instruments"] = frozenset(self.random_sample(on_instruments, k))
         return out
 
     def setup_paramgen(self):
@@ -987,22 +988,14 @@ class P_of_dt_dphi_given_tref_Template(PFactor):
             )
             for instrument in kwargs["instruments"]
         }
-        # out["dt"] = {
-        #    instrument: (
-        #        self.uniform(
-        #            -snglcoinc.light_travel_time(instrument, instrument_ref),
-        #            snglcoinc.light_travel_time(instrument, instrument_ref),
-        #        )
-        #        if instrument != instrument_ref
-        #        else 0.0
-        #    )
-        #    for instrument in kwargs["instruments"]
-        # }
-        out["dt"] = self.t_offsets_gen[kwargs["instruments"]]()
+        out["lnP_params"] += -math.log(self.two_pi)
 
         # FIXME: we keep these machinery for the future when we start taking
         # into account.
-        # out["dt"] = self.t_offsets_gen[kwargs["instruments"]]()
+        out["dt"] = self.t_offsets_gen[kwargs["instruments"]]()
+        # FIXME : shouldn't we account for lnP_params of dt draw?
+        # calculate that?
+        # out["lnP_params"] += self.lnP_params_dt[kwargs["instruments"]]
         return out
 
     def setup_paramgen(self):
@@ -1012,6 +1005,9 @@ class P_of_dt_dphi_given_tref_Template(PFactor):
             (instruments, self.coinc_rates.plausible_toas(instruments).__next__)
             for instruments in self.coinc_rates.all_instrument_combos
         )
+        # FIXME : if we want to account for lnP_params of dt draw, we should
+        # pre-compute that for each ifo combo
+        # self.lnP_params_dt = dict((instruments, sum(-math.log(2) - math.log(self.coinc_rates.tau[frozenset(instruments[0], instrument)]) for instrument in instruments[1:])) for instruments in self.coinc_rates.all_instrument_combos)
 
     def __iadd__(self, other):
         super(P_of_dt_dphi_given_tref_Template, self).__iadd__(other)
@@ -1311,18 +1307,23 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
             or "chi2s_over_snr2s" not in out
             or "combochi2s_over_snr2s" not in out
         )
-        # for chi_type in ["chi", "combochi"]:
-        for chi_type in ["chi",]:
-            out["snrs"] = {}
-            out[f"{chi_type}2s_over_snr2s"] = {}
-            out["lnP_param"] = 0
-            for instrument in out["instruments"]:
-                key = f"{instrument}_snr_{chi_type}"
-                (
-                    out["snrs"][instrument],
-                    out[f"{chi_type}2s_over_snr2s"][instrument],
-                ), lnP = self.snrchi2gens[key]()
-                out["lnP_param"] += lnP
+        out["snrs"] = {}
+        out["chi2s_over_snr2s"] = {}
+        # draw a sample for auto-chisq first
+        for instrument in out["instruments"]:
+            key = f"{instrument}_snr_chi"
+            (
+                out["snrs"][instrument],
+                out["chi2s_over_snr2s"][instrument],
+            ), lnP_snr_chi = self.snrchi2gens[key]()
+            out["lnP_param"] += lnP_snr_chi
+        # NOTE : we *reuse* the drawn sample of auto-chisq for combo-chisq.
+        # Since the binning is identical between the two types of chisq, the
+        # lnP_snr_chi is identical too. Then it won't lose generality as long as
+        # the drawn sample and lnP_snr_chi are self-consistent. During the
+        # importance sampling later on, the sample will be given different
+        # weights in lnP_noise() depending on which type of chisq gets used.
+        out["combochi2s_over_snr2s"] = out["chi2s_over_snr2s"].copy()
         return out
 
     def setup_paramgen(self):
@@ -2124,25 +2125,14 @@ class LnLRDensityCL(object):
         for term in self.terms.values():
             term.setup_paramgen()
 
-    def random_noise_params(self):
-        kwargs = {}
+    def random_params(self):
+        kwargs = {"lnP_params":0}
         for term in self.terms.values():
             kwargs.update(term.draw_random_param(**kwargs))
-        lnP_params = (
-            kwargs["lnP_param"]
-            + kwargs["lnP_t"]
-            + kwargs["lnP_instruments"]
-            - math.log(len(self.template_ids))
-        )
+        lnP_params = kwargs.pop("lnP_params")
         return (), kwargs, lnP_params
 
-    def random_signal_params(self):
-        kwargs = {}
-        for term in self.terms.values():
-            kwargs.update(term.draw_random_param(**kwargs))
-        return (), kwargs, self.numerator(**kwargs)
-
-    def random_params_gen(self, signal_or_noise="noise"):
+    def random_params_gen(self):
         self.setup_paramgen()
         self.finish()
         while 1:
@@ -2150,7 +2140,7 @@ class LnLRDensityCL(object):
             # slently continue depite potential critical ValueError during
             # sampling or LR evaluation. Come up with a better error handling.
             try:
-                yield getattr(self, f"random_{signal_or_noise}_params")()
+                yield self.random_params()
             except ValueError:
                 continue
 
