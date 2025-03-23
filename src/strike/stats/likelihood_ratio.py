@@ -1743,6 +1743,12 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
         xml.appendChild(
             ligolw_param.Param.from_pyvalue("use_combochisq", int(self.use_combochisq))
         )
+        elem = ligolw.LIGO_LW()
+        elem.Name = "remove_counts_times:pylal_rate_binnedarray"
+        elem.appendChild(
+            ligolw_array.Array.build("array", numpy.array(self.remove_counts_times))
+        )
+        xml.appendChild(elem)
         for signal_noise_zerolag in ["signal", "noise", "zerolag"]:
             for key, lnpdf in getattr(
                 self, f"snr_chisq_lnpdf_{signal_noise_zerolag}"
@@ -1756,7 +1762,9 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
             ct = getattr(self, f"count_tracker_{chi_type}")
             for ifo in ct.keys():
                 elem = ligolw.LIGO_LW()
-                elem.Name = ifo + f"_count_tracker{chi_type}_gps:pylal_rate_binnedarray"
+                elem.Name = (
+                    ifo + f"_count_tracker_{chi_type}_gps:pylal_rate_binnedarray"
+                )
                 elem.appendChild(
                     ligolw_array.Array.build("array", numpy.array(list(ct[ifo].keys())))
                 )
@@ -1797,11 +1805,10 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
         except ValueError:
             print("No remove_counts data to load", file=sys.stderr)
         for chi_type in ("chi", "combochi"):
-            try:
-
-                ct_gpstimes = {ifo: [] for ifo in self.instruments}
-                ct = {ifo: {} for ifo in self.instruments}
-                for ifo in self.instruments:
+            ct_gpstimes = {ifo: [] for ifo in self.instruments}
+            ct = {ifo: {} for ifo in self.instruments}
+            for ifo in self.instruments:
+                try:
                     elem = rate.BinnedArray.get_xml_root(
                         xml, ifo + f"_count_tracker_{chi_type}_gps"
                     )
@@ -1812,9 +1819,11 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
                             ifo + "_" + str(gps_time) + f"_count_tracker_{chi_type}",
                         )
                         ct[ifo][gps_time] = ligolw_array.get_array(elem, "array").array
-                setattr(self, f"count_tracker_{chi_type}", ct)
-            except ValueError:
-                print("No count_tracker data to load", file=sys.stderr)
+                except ValueError:
+                    print(
+                        f"No count_tracker data to load for ifo: {ifo}", file=sys.stderr
+                    )
+            setattr(self, f"count_tracker_{chi_type}", ct)
         try:
             self.use_bankchisq = bool(ligolw_param.get_pyvalue(xml, "use_combochisq"))
         except ValueError:
