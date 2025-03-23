@@ -1378,7 +1378,9 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
             for ifo, count_tracker in ct_other.items():
                 for gpstime, counts in count_tracker.items():
                     if gpstime in list(ct_self[ifo].keys()):
-                        ct_self[ifo][gpstime] += ct_other[ifo][gpstime]
+                        ct_self[ifo][gpstime] = numpy.concatenate(
+                            (ct_self[ifo][gpstime], ct_other[ifo][gpstime])
+                        )
                     else:
                         ct_self[ifo][gpstime] = ct_other[ifo][gpstime]
         return self
@@ -1513,7 +1515,9 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
                     if gracedb_time in ct_temp[ifo].keys():
                         # add a count in ct_temp to self.count_tracker
                         if gracedb_time in ct[ifo].keys():
-                            ct[ifo][gracedb_time] += ct_temp[ifo][gracedb_time]
+                            ct[ifo][gracedb_time] = numpy.concatenate(
+                                (ct[ifo][gracedb_time], ct_temp[ifo][gracedb_time])
+                            )
                         else:
                             ct[ifo][gracedb_time] = ct_temp[ifo][gracedb_time]
                         # remove the transferred counts from self.count_tracker_chi_temp
