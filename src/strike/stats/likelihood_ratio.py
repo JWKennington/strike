@@ -2126,7 +2126,7 @@ class LnLRDensityCL(object):
             term.setup_paramgen()
 
     def random_params(self):
-        kwargs = {"lnP_params":0}
+        kwargs = {"lnP_params": 0}
         for term in self.terms.values():
             kwargs.update(term.draw_random_param(**kwargs))
         lnP_params = kwargs.pop("lnP_params")
@@ -2447,7 +2447,7 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
                 )
             )
         # segment spanned by reference event
-        seg = segments.segment(reference["epoch_start"], reference["epoch_end"])
+        seg = segments.segment(ref_end - reference["template_duration"], ref_end)
         # initially populate segs dictionary shifting reference
         # instrument's segment according to offset vectors
         segs = dict(
@@ -2459,13 +2459,14 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
         segs.update(
             (
                 trigger["ifo"],
-                segments.segment(trigger["epoch_start"], trigger["epoch_end"]),
+                segments.segment(
+                    trigger["time"] - trigger["template_duration"], trigger["time"]
+                ),
             )
             for trigger in triggers
         )
 
         triggers_per_second_per_template = self.compute_triggers_per_sec(segments=segs)
-
         # done
         return dict(
             segments=segs,
