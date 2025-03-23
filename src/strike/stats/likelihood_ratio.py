@@ -1316,7 +1316,7 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
                 out["snrs"][instrument],
                 out["chi2s_over_snr2s"][instrument],
             ), lnP_snr_chi = self.snrchi2gens[key]()
-            out["lnP_param"] += lnP_snr_chi
+            out["lnP_params"] += lnP_snr_chi
         # NOTE : we *reuse* the drawn sample of auto-chisq for combo-chisq.
         # Since the binning is identical between the two types of chisq, the
         # lnP_snr_chi is identical too. Then it won't lose generality as long as
