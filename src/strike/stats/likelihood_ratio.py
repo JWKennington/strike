@@ -1565,7 +1565,7 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
                 lnpdfs_new[key] = lnpdf.copy()
         for chi_type in ("chi", "combochi"):
             setattr(
-                self,
+                new,
                 f"count_tracker_{chi_type}",
                 getattr(self, f"count_tracker_{chi_type}").copy(),
             )
