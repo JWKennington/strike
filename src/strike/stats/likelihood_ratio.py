@@ -1801,7 +1801,9 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
             setattr(self, f"snr_chisq_lnpdf_{signal_noise_zerolag}", snr_chisq_lnpdfs)
         try:
             elem = rate.BinnedArray.get_xml_root(xml, "remove_counts_times")
-            self.remove_counts_times = ligolw_array.get_array(elem, "array").array
+            self.remove_counts_times = ligolw_array.get_array(
+                elem, "array"
+            ).array.tolist()
         except ValueError:
             print("No remove_counts data to load", file=sys.stderr)
         for chi_type in ("chi", "combochi"):
