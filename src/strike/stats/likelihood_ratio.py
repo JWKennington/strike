@@ -872,12 +872,16 @@ class P_of_ifos_given_tref(PFactor):
         return new
 
     def finish(self, **kwargs):
-        if not self.p_of_ifos:
+        self.load_p_of_ifos(
+            instruments=self.instruments, min_instruments=self.min_instruments
+        )
+
+    @classmethod
+    def load_p_of_ifos(cls, instruments=("H1", "K1", "L1", "V1"), min_instruments=1):
+        if not cls.p_of_ifos:
             for on_ifos in inspiral_extrinsics.instrument_combos(
-                self.instruments,
-                min_instruments=(
-                    2 if self.min_instruments == 1 else self.min_instruments
-                ),
+                instruments,
+                min_instruments=(2 if min_instruments == 1 else min_instruments),
             ):
                 pofI = inspiral_extrinsics.p_of_instruments_given_horizons.from_hdf5(
                     os.path.join(
@@ -888,18 +892,18 @@ class P_of_ifos_given_tref(PFactor):
 
                 total = numpy.zeros(list(pofI.histograms.values())[0].array.shape)
                 for combo in list(pofI.histograms.keys()):
-                    if len(combo) < self.min_instruments:
+                    if len(combo) < min_instruments:
                         del pofI.histograms[combo]
                     else:
                         total += pofI.histograms[combo].array
                 for combo in pofI.histograms:
                     pofI.histograms[combo].array /= total
                 pofI.mkinterp()
-                self.p_of_ifos[getattr(IfoCombo, "".join(on_ifos)[::2])] = pofI
+                cls.p_of_ifos[getattr(IfoCombo, "".join(on_ifos)[::2])] = pofI
 
         else:
             print(
-                "p_of_ifos has already been populated as a class method so skipping loading the p_of_instruments files...",
+                "p_of_ifos has already been populated as a class attribute so skipping loading the p_of_instruments files...",
                 file=sys.stderr,
             )
 
@@ -1037,17 +1041,26 @@ class P_of_dt_dphi_given_tref_Template(PFactor):
         return new
 
     def finish(self, **kwargs):
-        if not self.time_phase_snr:
-            if self.dtdphi_file is not None:
-                self.time_phase_snr = inspiral_extrinsics.TimePhaseSNR.from_hdf5(
-                    self.dtdphi_file, instruments=self.instruments
+        # load time phase snr if not already available
+        self.load_time_phase_snr(
+            dtdphi_file=self.dtdphi_file, instruments=self.instruments
+        )
+
+    @classmethod
+    def load_time_phase_snr(
+        cls, dtdphi_file=None, instruments=("H1", "K1", "L1", "V1")
+    ):
+        if not cls.time_phase_snr:
+            if dtdphi_file is not None:
+                cls.time_phase_snr = inspiral_extrinsics.TimePhaseSNR.from_hdf5(
+                    dtdphi_file, instruments=instruments
                 )
             else:
                 filename = os.path.join(
                     data.get_data_root_path(), "inspiral_dtdphi_pdf.h5"
                 )
-                self.time_phase_snr = inspiral_extrinsics.TimePhaseSNR.from_hdf5(
-                    filename, instruments=self.instruments
+                cls.time_phase_snr = inspiral_extrinsics.TimePhaseSNR.from_hdf5(
+                    filename, instruments=instruments
                 )
                 print(
                     "dtdphi_file is not set, so loading the file in the build : %s"
@@ -1055,7 +1068,7 @@ class P_of_dt_dphi_given_tref_Template(PFactor):
                 )
         else:
             print(
-                "time_phase_snr has already been populated as a class method so skipping loading the dtdphi file...",
+                "time_phase_snr has already been populated as a class attribute so skipping loading the dtdphi file...",
                 file=sys.stderr,
             )
 
@@ -2126,7 +2139,7 @@ class LnLRDensityCL(object):
             term.setup_paramgen()
 
     def random_params(self):
-        kwargs = {"lnP_params":0}
+        kwargs = {"lnP_params": 0}
         for term in self.terms.values():
             kwargs.update(term.draw_random_param(**kwargs))
         lnP_params = kwargs.pop("lnP_params")
