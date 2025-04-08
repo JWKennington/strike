@@ -342,6 +342,8 @@ class PFactor(object):
 class P_of_Template(PFactor):
     ligo_lw_default_name = "P_of_Template"
 
+    population_model = None
+
     # NOTE : this decorator automatically set all the arguments in __init__()
     # as its attributes.
     @initializer
@@ -365,12 +367,6 @@ class P_of_Template(PFactor):
             self.counts_by_template_id = {k: 0 for k in self.template_ids}
         else:
             assert set(counts_by_template_id) == set(self.template_ids)
-        if self.population_model_file is None:
-            self.population_model = None
-        else:
-            self.population_model = inspiral_intrinsics.SourcePopulationModel(
-                self.template_ids, filename=self.population_model_file
-            )
 
     def lnp_signal(self, **kwargs):
         """
@@ -469,6 +465,8 @@ class P_of_Template(PFactor):
             k: math.log(float(v) / _norm) for k, v in lnP_template_noise.items()
         }
 
+        self.load_population_model(self.template_ids, self.population_model_file)
+
         def __iadd__(*args, **kwargs):
             raise NotImplementedError(
                 "adding up .finish()'ed counts_by_template_id is forbidden"
@@ -482,6 +480,18 @@ class P_of_Template(PFactor):
             )
 
         self.train_noise = train_noise
+
+    @classmethod
+    def load_population_model(cls, template_ids, population_model_file):
+        """
+        Load the population model from the given file.
+        """
+        if cls.population_model is None:
+            cls.population_model = inspiral_intrinsics.SourcePopulationModel(
+                template_ids=template_ids, filename=population_model_file
+            )
+        else:
+            warnings.warn("Population model already loaded. Ignoring new file.")
 
     def to_xml(self, name=LIGOLW_BASE_NAME):
         xml = super(P_of_Template, self).to_xml(name)
@@ -2064,47 +2074,9 @@ class LnLRDensityCL(object):
             self.terms[term] += other.terms[term]
         return self
 
-    # @property
-    # def template_ids(self):
-    #     return self.denominator.template_ids
-    #
-    # @template_ids.setter
-    # def template_ids(self, value):
-    #     self.numerator.template_ids = value
-    #     self.denominator.template_ids = value
-    #     self.zerolag.template_ids = value
-    #
     @property
     def snr_min(self):
         return self.terms["P_of_SNR_chisq"].snr_min
-
-    # @property
-    # def instruments(self):
-    #     return self.denominator.instruments
-    #
-    # @property
-    # def min_instruments(self):
-    #     return self.denominator.min_instruments
-    #
-    # @property
-    # def delta_t(self):
-    #     return self.denominator.delta_t
-    #
-    # @property
-    # def population_model_file(self):
-    #     return self.numerator.population_model_file
-    #
-    # @property
-    # def dtdphi_file(self):
-    #     return self.numerator.dtdphi_file
-    #
-    # @property
-    # def idq_file(self):
-    #     return self.numerator.idq_file
-    #
-    # @property
-    # def horizon_factors(self):
-    #     return self.numerator.horizon_factors
 
     @property
     def segmentlists(self):
