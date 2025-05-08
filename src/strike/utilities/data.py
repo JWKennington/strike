@@ -17,7 +17,7 @@ ENV_VAR_STRIKE_DATA = "STRIKE_DATA_PATH"
 PUBLIC_FILE_URL_BASE = "https://git.ligo.org"
 PUBLIC_FILE_PROJECT_ID = 17143
 PUBLIC_FILE_REMOTE_PATH = "share/strike/StrikeData.tar.gz"
-PATH_DEFAULT = Path("/src/strike/data")
+PATH_DEFAULT = Path(__file__).parents[3] / "data"
 
 # Defining the required data files
 FILE_H1K1_P_INST_G_H_D = "H1K1_p_of_instruments_given_H_d.h5"
