@@ -128,7 +128,7 @@ class PFactor(object):
     def __init__(
         self,
         delta_t: float = 0,
-        template_ids: frozenset = None,
+        template_ids: numpy.ndarray = None,
         instruments: frozenset = frozenset(("H1", "L1", "V1")),
         min_instruments: int = 1,
         idq_file: str = None,
@@ -139,7 +139,7 @@ class PFactor(object):
         #
         if delta_t < 0.0:
             raise ValueError(f"delta_t={delta_t:g} must be >= 0")
-        if template_ids is not None and not template_ids:
+        if template_ids is not None and not template_ids.size > 0:
             raise ValueError("template_ids cannot be empty")
         if min_instruments < 1:
             raise ValueError("min_instruments=%d must be >= 1" % min_instruments)
@@ -148,8 +148,10 @@ class PFactor(object):
                 "not enough instruments (%s) to satisfy min_instruments=%d"
                 % (", ".join(sorted(instruments)), min_instruments)
             )
-        if self.template_ids is not None and type(self.template_ids) is not frozenset:
-            self.template_ids = frozenset(self.template_ids)
+        if self.template_ids is not None and not isinstance(
+            self.template_ids, numpy.ndarray
+        ):
+            self.template_ids = numpy.array(self.template_ids)
         if type(self.instruments) is not frozenset:
             self.instruments = frozenset(self.instruments)
 
@@ -202,11 +204,11 @@ class PFactor(object):
         if (
             self.template_ids is not None
             and other.template_ids is not None
-            and self.template_ids != other.template_ids
+            and (self.template_ids != other.template_ids).any()
         ):
             raise ValueError("incompatible template IDs")
         if self.template_ids is None and other.template_ids is not None:
-            self.template_ids = frozenset(other.template_ids)
+            self.template_ids = numpy.sort(other.template_ids)
 
         if self.instruments != other.instruments:
             raise ValueError("incompatible instrument sets")
@@ -248,15 +250,9 @@ class PFactor(object):
         xml = ligolw.LIGO_LW({"Name": f"{self.ligo_lw_default_name}:{name}"})
         xml.appendChild(ligolw_param.Param.from_pyvalue("delta_t", self.delta_t))
         xml.appendChild(
-            ligolw_param.Param.from_pyvalue(
+            ligolw_array.Array.build(
                 "template_ids",
-                (
-                    ",".join(
-                        "%d" % template_id for template_id in sorted(self.template_ids)
-                    )
-                    if self.template_ids is not None
-                    else None
-                ),
+                self.template_ids,
             )
         )
         # FIXME this is not an ideal way to get only one into the file
@@ -304,9 +300,27 @@ class PFactor(object):
     def from_xml(cls, xml, name):
         xml = cls.get_xml_root(xml, name)
         delta_t = ligolw_param.get_pyvalue(xml, "delta_t")
-        template_ids = ligolw_param.get_pyvalue(xml, "template_ids")
-        if template_ids is not None:
-            template_ids = frozenset(int(i) for i in template_ids.split(","))
+        try:
+            template_ids = ligolw_array.get_array(xml, "template_ids")
+            if template_ids is not None:
+                template_ids = numpy.sort(template_ids.array)
+        except ValueError:
+            # for backward compatibility with old file format with template_ids stored as a single string
+            template_ids = ligolw_param.get_pyvalue(xml, "template_ids")
+            if template_ids is not None:
+                template_ids = numpy.sort(
+                    list(
+                        frozenset(
+                            map(
+                                int,
+                                ligolw_param.get_pyvalue(xml, "template_ids").split(
+                                    ","
+                                ),
+                            )
+                        )
+                    )
+                )
+        template_ids.flags.writeable = False
         try:
             idq_file = ligolw_param.get_pyvalue(xml, "idq_file")
         except ValueError as e:
@@ -386,7 +400,7 @@ class P_of_Template(PFactor):
     def draw_random_param(self, **kwargs):
         out = kwargs.copy()
         assert "template_id" not in out
-        out["template_id"] = self.random_sample(self.template_ids, k=1)[0]
+        out["template_id"] = self.random_sample(tuple(self.template_ids), k=1)[0]
         out["lnP_params"] += -math.log(len(self.template_ids))
         return out
 
@@ -443,10 +457,10 @@ class P_of_Template(PFactor):
         return self
 
     def train_noise(self, event_list):
-        template_ids = {event.template_id for event in event_list}
-        if not template_ids.issubset(self.template_ids):
+        template_ids = numpy.array([event.template_id for event in event_list])
+        if not numpy.isin(template_ids, self.template_ids).all():
             raise ValueError(
-                f"event from wrong template. Offending template ids: {template_ids - self.template_ids}"
+                f"event from wrong template. Offending template ids: {set(template_ids) - set(self.template_ids)}"
             )
         for event in event_list:
             self.counts_by_template_id[event.template_id] += 1
@@ -496,12 +510,14 @@ class P_of_Template(PFactor):
     def to_xml(self, name=LIGOLW_BASE_NAME):
         xml = super(P_of_Template, self).to_xml(name)
         xml.appendChild(
-            ligolw_param.Param.from_pyvalue(
+            ligolw_array.Array.build(
                 "counts_by_template_id",
                 (
-                    ",".join(
-                        "%d" % self.counts_by_template_id[template_id]
-                        for template_id in sorted(self.template_ids)
+                    numpy.array(
+                        [
+                            self.counts_by_template_id[template_id]
+                            for template_id in sorted(self.template_ids)
+                        ]
                     )
                     if self.counts_by_template_id is not None
                     else None
@@ -525,14 +541,22 @@ class P_of_Template(PFactor):
         self.population_model_file = ligolw_param.get_pyvalue(
             xml, "population_model_file"
         )
-        counts_by_template_id = ligolw_param.get_pyvalue(xml, "counts_by_template_id")
-        if self.template_ids is not None and counts_by_template_id is not None:
-            counts_by_template_id = counts_by_template_id.split(",")
-            assert len(counts_by_template_id) == len(self.template_ids)
-            self.counts_by_template_id = {
-                template_id: int(count)
-                for template_id, count in zip(self.template_ids, counts_by_template_id)
-            }
+        try:
+            counts_by_template_id = ligolw_array.get_array(xml, "counts_by_template_id")
+            if self.template_ids is not None and counts_by_template_id is not None:
+                counts_by_template_id = counts_by_template_id.array
+        except ValueError:
+            # for backward compatibility with old file format with counts_by_template_ids stored as a single string
+            counts_by_template_id = ligolw_param.get_pyvalue(
+                xml, "counts_by_template_id"
+            )
+            if self.template_ids is not None and counts_by_template_id is not None:
+                counts_by_template_id = counts_by_template_id.split(",")
+        assert len(counts_by_template_id) == len(self.template_ids)
+        self.counts_by_template_id = {
+            template_id: int(count)
+            for template_id, count in zip(self.template_ids, counts_by_template_id)
+        }
 
         self = cls(**(self.__dict__))
         return self
@@ -1416,10 +1440,10 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
         # 'noise_model' triggers are excluded from template_ids on
         # purpose. but by definition, 'noise_model' triggers are for
         # denominator.
-        template_ids = {event.template_id for event in event_list}
-        if not template_ids.issubset(self.template_ids):
+        template_ids = numpy.array([event.template_id for event in event_list])
+        if not numpy.isin(template_ids, self.template_ids).all():
             raise ValueError(
-                f"event from wrong template. Offending template ids: {template_ids - self.template_ids}"
+                f"event from wrong template. Offending template ids: {set(template_ids) - set(self.template_ids)}"
             )
         # ignore events below threshold.  the trigger generation
         # mechanism now produces sub-threshold triggers to
@@ -2686,17 +2710,18 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
         self.template_ids = self.terms["P_of_Template"].template_ids
         self.instruments = self.terms["P_of_Template"].instruments
         self.min_instruments = self.terms["P_of_Template"].min_instruments
-        self.idq_file = self.terms["P_of_Template"].idq_file
+        self.counts_by_template_id = self.terms["P_of_Template"].counts_by_template_id
         self.population_model_file = self.terms["P_of_Template"].population_model_file
-        self.triggerrates = self.terms["P_of_tref_Dh"].triggerrates
-        self.delta_t = self.terms["P_of_tref_Dh"].delta_t
-        self.horizon_history = self.terms["P_of_tref_Dh"].horizon_history
-        self.horizon_factors = self.terms["P_of_tref_Dh"].horizon_factors
         self.dtdphi_file = self.terms["P_of_dt_dphi"].dtdphi_file
+        self.delta_t = self.terms["P_of_tref_Dh"].delta_t
         self.snr_chisq_lnpdf_noise = self.terms["P_of_SNR_chisq"].snr_chisq_lnpdf_noise
         self.snr_chisq_lnpdf_signal = self.terms[
             "P_of_SNR_chisq"
         ].snr_chisq_lnpdf_signal
+        self.triggerrates = self.terms["P_of_tref_Dh"].triggerrates
+        self.horizon_history = self.terms["P_of_tref_Dh"].horizon_history
+        self.horizon_factors = self.terms["P_of_tref_Dh"].horizon_factors
+        self.idq_file = self.terms["P_of_Template"].idq_file
         # self.zerolag = LnLRDensity.from_xml(xml, "zerolag")
         return self
 
@@ -2778,7 +2803,8 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
     def fake(cls, instruments):
         from strike.stats import horizonhistory, trigger_rate
 
-        template_ids_fake = tuple(template_id for template_id in range(1, 100))
+        template_ids_fake = numpy.arange(100)
+        template_ids_fake.flags.writeable = False
         instruments_fake = frozenset(tuple(instruments))
         horizon_factors_fake = {
             instrument: {template_id: 1 for template_id in template_ids_fake}

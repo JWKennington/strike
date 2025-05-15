@@ -41,8 +41,6 @@ from ligo.segments import utils as segmentsUtils
 from scipy import interpolate
 from tqdm import tqdm
 
-from tqdm import tqdm
-
 from strike import stats as gstlalstats
 from strike import utilities as strikeutils
 from strike.plots import stats as plotstats
@@ -381,7 +379,7 @@ class RankingStatPDF(object):
         # overlap then the templates must be different, and if the
         # templates are the same then the segments must be disjoint
         self.segments += other.segments
-        self.template_ids |= other.template_ids
+        self.template_ids = numpy.union1d(self.template_ids, other.template_ids)
         self.noise_counts_before_extinction += other.noise_counts_before_extinction
         return self
 
@@ -513,9 +511,25 @@ class RankingStatPDF(object):
         self.segments = segmentsUtils.from_range_strings(
             self.segments.split(",") if self.segments else [], float
         )
-        self.template_ids = frozenset(
-            map(int, ligolw_param.get_pyvalue(xml, "template_ids").split(","))
-        )
+
+        try:
+            self.template_ids = numpy.sort(
+                ligolw_array.get_array(xml, "template_ids").array
+            )
+        except ValueError:
+            # for backward compatibility with old file format with template_ids stored as a single string
+            self.template_ids = numpy.sort(
+                list(
+                    frozenset(
+                        map(
+                            int,
+                            ligolw_param.get_pyvalue(xml, "template_ids").split(","),
+                        )
+                    )
+                )
+            )
+        self.template_ids.flags.writeable = False
+
         try:
             self.instruments = lsctables.instrumentsproperty.get(
                 ligolw_param.get_pyvalue(xml, "instruments")
@@ -534,6 +548,7 @@ class RankingStatPDF(object):
             # in which case noise_counts_before_extinction
             # is the same as the sum of the noise array
             self.noise_counts_before_extinction = self.noise_lr_lnpdf.array.sum()
+        xml.unlink()
         return self
 
     def to_xml(self, name=LIGOLW_BASE_NAME):
@@ -552,14 +567,7 @@ class RankingStatPDF(object):
                 "segments", ",".join(segmentsUtils.to_range_strings(self.segments))
             )
         )
-        xml.appendChild(
-            ligolw_param.Param.from_pyvalue(
-                "template_ids",
-                ",".join(
-                    "%d" % template_id for template_id in sorted(self.template_ids)
-                ),
-            )
-        )
+        xml.appendChild(ligolw_array.Array.build("template_ids", self.template_ids))
         xml.appendChild(
             ligolw_param.Param.from_pyvalue(
                 "noise_counts_before_extinction",
