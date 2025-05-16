@@ -39,7 +39,7 @@ from ligo.lw import ligolw, lsctables
 from ligo.lw import param as ligolw_param
 from ligo.lw import utils as ligolw_utils
 from ligo.lw.utils import process as ligolw_process
-from scipy import interpolate
+from scipy import interpolate, stats
 from scipy.stats import binom
 from tqdm import tqdm
 
@@ -348,6 +348,7 @@ class PFactor(object):
             instruments=rankingstat_gstlal.numerator.instruments,
             min_instruments=rankingstat_gstlal.min_instruments,
             idq_file=rankingstat_gstlal.numerator.idq_file,
+            dtdphi_file=rankingstat_gstlal.numerator.dtdphi_file,
         )
         print(f"Parsing {self.ligo_lw_default_name} class from GstLAL's RankingStat")
         return self
@@ -1631,17 +1632,84 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
         snr_kernel_width_at_8 = 8.0
         chisq_kernel_width = 0.08
         sigma = 10.0
+        extrap_snr_max = 20
+        chi2 = stats.chi2(df=2)
         self.remove_counts(self.remove_counts_times)
         for which in ["signal", "noise", "zerolag"]:
             snr_chisq_lnpdfs = getattr(self, f"snr_chisq_lnpdf_{which}")
             for key, lnpdf in snr_chisq_lnpdfs.items():
-                if which != "signal":
+                if which == "noise":
+                    #
+                    # Gaussian extrapotion
+                    # This is meant to fill the gap between collected background
+                    # counts and the counts expected from purely Gaussian noise. See
+                    # https://dcc.ligo.org/DocDB/0196/G2401764/001/KDE%20update.pdf
+                    # for more details
+                    #
+                    snr_bins, chisq_bins = lnpdf.bins
+                    snrindices = snr_bins[self.snr_min : extrap_snr_max]
+                    rcossindices = chisq_bins[extrap_snr_max**-2 : self.snr_min**-2]
+                    snr_array, dsnr = (
+                        lnpdf.bins[0].centres()[snrindices],
+                        lnpdf.bins[0].upper()[snrindices]
+                        - lnpdf.bins[0].lower()[snrindices],
+                    )
+                    chisq_array, dchisq = (
+                        lnpdf.bins[1].centres()[rcossindices],
+                        lnpdf.bins[1].upper()[rcossindices]
+                        - lnpdf.bins[1].lower()[rcossindices],
+                    )
+                    counts_tot = lnpdf.array.sum()
+                    counts = lnpdf.array[snrindices, rcossindices]
+
+                    snr_grid = snr_array[:, numpy.newaxis] * numpy.ones(counts.shape)
+                    dsnr_grid = dsnr[:, numpy.newaxis] * numpy.ones(counts.shape)
+                    chisq_grid = (
+                        chisq_array[numpy.newaxis, :] * (snr_array**2)[:, numpy.newaxis]
+                    )
+                    counts_extrap = numpy.zeros(counts.shape)
+
+                    logchisq_delta = 0.02
+                    logchisq_range = 0.5
+                    for logchisq in numpy.arange(
+                        -logchisq_range, logchisq_range, step=logchisq_delta
+                    ):
+                        mask = (
+                            (numpy.log(chisq_grid) > logchisq)
+                            & (numpy.log(chisq_grid) <= logchisq + logchisq_delta)
+                            & (counts >= 10)
+                        )
+                        if not len(counts[mask]):
+                            continue
+
+                        # convert from probabilty density to pure probability
+                        prob_gaussian = chi2.pdf(snr_grid**2) * 2 * snr_grid * dsnr_grid
+                        counts_gaussian = (
+                            prob_gaussian
+                            * numpy.sum(counts[mask])
+                            / numpy.sum(prob_gaussian[mask])
+                        )
+                        mask_extrap = (
+                            (numpy.log(chisq_grid) > logchisq)
+                            & (numpy.log(chisq_grid) <= logchisq + logchisq_delta)
+                            & (counts < counts_gaussian)
+                            & (counts < 1)
+                        )
+                        counts_extrap[mask_extrap] = counts_gaussian[mask_extrap]
+                    lnpdf.array[snrindices, rcossindices] += counts_extrap
+
+                    # renormalize with the old counts
+                    lnpdf.array *= counts_tot / lnpdf.array.sum()
+
                     #
                     # add zerolag counts if necessary
                     #
-                    if add_zerolag and which == "noise":
+                    if add_zerolag:
                         lnpdf += self.snr_chisq_lnpdf_zerolag[key]
 
+                    #
+                    # Apply KDE
+                    #
                     # construct the density estimation kernel.  be
                     # extremely conservative and assume only 1 in 10
                     # samples are independent, but assume there are
@@ -1669,13 +1737,15 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
                     )
 
                     # check the size of the kernel. We don't ever let
-                    # it get smaller than the 2.5 times the bin size
-                    if snr_kernel_bins < 2.5:
-                        snr_kernel_bins = 2.5
-                        warnings.warn("Replacing snr kernel bins with 2.5")
-                    if chisq_kernel_bins < 2.5:
-                        chisq_kernel_bins = 2.5
-                        warnings.warn("Replacing chisq kernel bins with 2.5")
+                    # it get smaller than the 6.5 times the bin size for
+                    # snr width and 10.5 times the bin size for chisq width
+                    # These values are taken from a 40-day analysis period
+                    if snr_kernel_bins < 6.5:
+                        snr_kernel_bins = 6.5
+                        warnings.warn("Replacing snr kernel bins with 6.5")
+                    if chisq_kernel_bins < 10.5:
+                        chisq_kernel_bins = 10.5
+                        warnings.warn("Replacing chisq kernel bins with 10.5")
 
                     # convolve bin count with density estimation kernel
                     rate.filter_array(
@@ -1691,9 +1761,7 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
                 # zero everything below the SNR cut-off.  need to
                 # do the slicing ourselves to avoid zeroing the
                 # at-threshold bin
-                # FIXME : revisit ATanLn binning so this extra care at
-                # boundaries won't be necessary.
-                lnpdf.array[: lnpdf.bins[0][self.snr_min] - 1, :] = 0.0
+                lnpdf.array[: lnpdf.bins[0][self.snr_min], :] = 0.0
 
                 # normalize what remains
                 lnpdf.normalize()
@@ -1870,7 +1938,8 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
                         ct[ifo][gps_time] = ligolw_array.get_array(elem, "array").array
                 except ValueError:
                     print(
-                        f"No count_tracker data to load for ifo: {ifo}", file=sys.stderr
+                        f"No count_tracker data to load for ifo: {ifo} {chi_type}",
+                        file=sys.stderr,
                     )
             setattr(self, f"count_tracker_{chi_type}", ct)
         try:
@@ -1896,8 +1965,14 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
         for signal_noise_zerolag in ["signal", "noise", "zerolag"]:
             lnP_gstlal = getattr(rankingstat_gstlal, key_mapping[signal_noise_zerolag])
             setattr(
-                self, f"snr_chisq_lnpdf_{signal_noise_zerolag}", lnP_gstlal.densities
+                self,
+                f"snr_chisq_lnpdf_{signal_noise_zerolag}",
+                {
+                    key.replace("bankchi", "combochi"): lnpdf
+                    for key, lnpdf in lnP_gstlal.densities.items()
+                },
             )
+
         self.count_tracker_chi = rankingstat_gstlal.denominator.count_tracker
         if hasattr(rankingstat_gstlal.denominator, "count_tracker_bankchi"):
             self.count_tracker_combochi = (
