@@ -477,13 +477,15 @@ class RankingStatPDF(object):
         return health >= 1.0
 
     @classmethod
-    def get_xml_root(cls, xml, name):
+    def get_xml_root(cls, xml, name, suffix=None):
         """
         Sub-classes can use this in their overrides of the
         .from_xml() method to find the root element of the XML
         serialization.
         """
-        name = f"{name}:{cls.ligo_lw_name_suffix}"
+        if suffix is None:
+            suffix = cls.ligo_lw_name_suffix
+        name = f"{name}:{suffix}"
         xml = [
             elem
             for elem in xml.getElementsByTagName(ligolw.LIGO_LW.tagName)
@@ -497,10 +499,10 @@ class RankingStatPDF(object):
         return xml[0]
 
     @classmethod
-    def from_xml(cls, xml, name):
+    def from_xml(cls, xml, name, suffix=None):
         # find the root of the XML tree containing the
         # serialization of this object
-        xml = cls.get_xml_root(xml, name)
+        xml = cls.get_xml_root(xml, name, suffix)
         # create a mostly uninitialized instance
         self = cls(None)
         # populate from XML
@@ -578,14 +580,17 @@ class RankingStatPDF(object):
         return xml
 
     @classmethod
-    def load(cls, url, verbose=False):
+    def load(cls, url, verbose=False, gstlal=False):
         """
         Wrapper to "do the right thing" and load a single class from a file on disk
         """
         xmldoc = ligolw_utils.load_url(
             url, verbose=verbose, contenthandler=cls.LIGOLWContentHandler
         )
-        return cls.from_xml(xmldoc, LIGOLW_BASE_NAME)
+        if gstlal:
+            return cls.from_xml(xmldoc, "gstlal_inspiral_likelihood", "gstlal_inspiral_rankingstatpdf")
+        else:
+            return cls.from_xml(xmldoc, LIGOLW_BASE_NAME)
 
     def save(self, url, process_name=None, process_params=None, verbose=False):
         xmldoc = self.to_xml()
