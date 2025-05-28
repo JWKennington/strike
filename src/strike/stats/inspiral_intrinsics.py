@@ -86,10 +86,11 @@ class SourcePopulationModel(object):
         computed using PPoly.
         """
         if filename is not None:
+            template_ids = numpy.array([x for x in template_ids])
+            self.template_ids = template_ids
             # Print CWD and file path
             with h5py.File(filename, "r") as model:
                 snr_bp = model["SNR"][()]
-                template_ids = numpy.array([x for x in template_ids])
                 try:
                     template_id_to_index_map = {
                         x: n for n, x in enumerate(numpy.array(model["template_id"]))

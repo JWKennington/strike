@@ -13,11 +13,12 @@ name = "strike"
 dynamic = ["version"]
 dependencies = [
     # lalsuite first
-    "lalsuite",
+    "lalsuite>=7.26",
     "h5py",
     "matplotlib",
     "numpy",
     "python-ligo-lw",
+    "igwn-ligolw",
     "scipy",
     "tqdm",
 ]

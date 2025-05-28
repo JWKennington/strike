@@ -31,8 +31,6 @@ from collections import OrderedDict, defaultdict
 
 import lal
 import numpy
-from lal import rate
-from lalburst import snglcoinc
 from ligo import segments
 from ligo.lw import array as ligolw_array
 from ligo.lw import ligolw, lsctables
@@ -51,6 +49,8 @@ from strike.stats import (
     horizonhistory,
     inspiral_extrinsics,
     inspiral_intrinsics,
+    rate,
+    snglcoinc,
     trigger_rate,
 )
 from strike.utilities.initializer import initializer
@@ -71,6 +71,8 @@ __all__ = [
 TYPICAL_HORIZON_DISTANCE = 150.0
 
 LIGOLW_BASE_NAME = "strike_stats"
+
+
 
 
 # utility function to make an idq interpolator from an h5 file
@@ -383,6 +385,8 @@ class P_of_Template(PFactor):
         else:
             assert set(counts_by_template_id) == set(self.template_ids)
 
+        self.is_finished = False
+
     def lnp_signal(self, **kwargs):
         """
         Assume signals are drawn from the population model (aka mass model)
@@ -410,6 +414,10 @@ class P_of_Template(PFactor):
         self.random_sample = random.sample
 
     def __iadd__(self, other):
+        if self.is_finished:
+            raise NotImplementedError(
+                "adding up .finish()'ed counts_by_template_id is forbidden"
+            )
         super(P_of_Template, self).__iadd__(other)
         # counts_by_template_id set mismatch is allowed in the special case
         # that one or the other is None to make it possible to
@@ -458,6 +466,10 @@ class P_of_Template(PFactor):
         return self
 
     def train_noise(self, event_list):
+        if self.is_finished:
+            raise NotImplementedError(
+                "adding samples to a .finish()ed counts_by_template_id is forbidden"
+            )
         template_ids = numpy.array([event.template_id for event in event_list])
         if not numpy.isin(template_ids, self.template_ids).all():
             raise ValueError(
@@ -474,6 +486,10 @@ class P_of_Template(PFactor):
         return new
 
     def finish(self, **kwargs):
+        if self.is_finished:
+            raise NotImplementedError(
+                "finishing an already finished instances is forbidden"
+            )
         lnP_template_noise = {k: v + 1 for k, v in self.counts_by_template_id.items()}
         _norm = sum(lnP_template_noise.values())
         self.lnP_template_noise = {
@@ -482,30 +498,22 @@ class P_of_Template(PFactor):
 
         self.load_population_model(self.template_ids, self.population_model_file)
 
-        def __iadd__(*args, **kwargs):
-            raise NotImplementedError(
-                "adding up .finish()'ed counts_by_template_id is forbidden"
-            )
-
-        self.__iadd__ = __iadd__
-
-        def train_noise(*args, **kwargs):
-            raise NotImplementedError(
-                "adding samples to a .finish()ed counts_by_template_id is forbidden"
-            )
-
-        self.train_noise = train_noise
+        self.is_finished = True
 
     @classmethod
     def load_population_model(cls, template_ids, population_model_file):
         """
         Load the population model from the given file.
         """
-        if cls.population_model is None:
+        if cls.population_model is None or not numpy.isin(
+                template_ids, cls.population_model.template_ids
+            ).all():
+            print("Loading population model")
             cls.population_model = inspiral_intrinsics.SourcePopulationModel(
                 template_ids=template_ids, filename=population_model_file
             )
         else:
+            print("Not loading population model")
             warnings.warn("Population model already loaded. Ignoring new file.")
 
     def to_xml(self, name=LIGOLW_BASE_NAME):
@@ -1300,6 +1308,9 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
                 for chi in ("chi", "combochi")
             )
 
+        self.noise_prior_is_added = False
+        self.is_finished = False
+
     def lnp_signal(self, **kwargs):
         """
         Technically, this returns P(chisq | SNR) via
@@ -1627,6 +1638,10 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
         #
         # add a prior in the SNR-chisq histogram. This won't be run more than once.
         #
+        if self.is_finished:
+            raise NotImplementedError(
+                ".finish()ing a .finish()ed LnLRDensity object is forbidden"
+            )
         self.add_snr_chisq_noise_prior(number_of_events=1)
 
         snr_kernel_width_at_8 = 8.0
@@ -1777,19 +1792,7 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
         # must only ever provide raw counts.  also don't allow
         # density estimation to be applied twice
         #
-        def to_xml(*args, **kwargs):
-            raise NotImplementedError(
-                "writing .finish()'ed LnLRDensity object to disk is forbidden"
-            )
-
-        self.to_xml = to_xml
-
-        def finish(*args, **kwargs):
-            raise NotImplementedError(
-                ".finish()ing a .finish()ed LnLRDensity object is forbidden"
-            )
-
-        self.finish = finish
+        self.is_finished = True
 
     def create_plots(
         self,
@@ -1854,6 +1857,11 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
         return figs_dict
 
     def to_xml(self, name=LIGOLW_BASE_NAME):
+        if self.is_finished:
+            raise NotImplementedError(
+                "writing .finish()'ed LnLRDensity object to disk is forbidden"
+            )
+
         xml = super(P_of_SNR_chisq_given_dt_dphi_tref_Template, self).to_xml(name)
         xml.appendChild(
             ligolw_param.Param.from_pyvalue("use_combochisq", int(self.use_combochisq))
@@ -2034,9 +2042,13 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
         # extrapolated background.
         #
 
+        if self.noise_prior_is_added:
+            return
+
         # pick a canonical PDF to definine the binning (we assume
         # they're all the same and only compute this array once to
         # save time
+
         lnpdf = list(self.snr_chisq_lnpdf_noise.values())[0]
         arr = numpy.zeros_like(lnpdf.array)
 
@@ -2073,13 +2085,7 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
             # re-normalize
             lnpdf.normalize()
 
-        #
-        # after next time, this will be passed
-        #
-        def add_snr_chisq_noise_prior(**kwargs):
-            pass
-
-        self.add_snr_chisq_noise_prior = add_snr_chisq_noise_prior
+        self.noise_prior_is_added = True
 
 
 class P_of_phiref_given_SNR_chisq_tref_dt_dphi_Template(PFactor):
@@ -2393,6 +2399,9 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
             if term not in kwargs or kwargs[term] is None:
                 kwargs[term] = term_cls(**(self.__dict__))
         super().__init__(**kwargs)
+
+        # lock
+        # self.lock = get_lock()
 
     def fast_path_cut(self, snrs, chi2s_over_snr2s, **kwargs):
         """
@@ -2755,19 +2764,24 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
         return self
 
     def copy(self, frankenstein=False):
-        new = super(LnLikelihoodRatio, self).copy(frankenstein=frankenstein)
-        new.template_ids = new.terms["P_of_Template"].template_ids
-        new.min_instruments = new.terms["P_of_Template"].min_instruments
-        new.idq_file = new.terms["P_of_Template"].idq_file
-        new.counts_by_template_id = new.terms["P_of_Template"].counts_by_template_id
-        new.population_model_file = new.terms["P_of_Template"].population_model_file
-        new.triggerrates = new.terms["P_of_tref_Dh"].triggerrates
-        new.delta_t = new.terms["P_of_tref_Dh"].delta_t
-        new.horizon_history = new.terms["P_of_tref_Dh"].horizon_history
-        new.horizon_factors = new.terms["P_of_tref_Dh"].horizon_factors
-        new.dtdphi_file = new.terms["P_of_dt_dphi"].dtdphi_file
-        new.snr_chisq_lnpdf_noise = new.terms["P_of_SNR_chisq"].snr_chisq_lnpdf_noise
-        new.snr_chisq_lnpdf_signal = new.terms["P_of_SNR_chisq"].snr_chisq_lnpdf_signal
+        if 1:  # with self.lock:
+            new = super(LnLikelihoodRatio, self).copy(frankenstein=frankenstein)
+            new.template_ids = new.terms["P_of_Template"].template_ids
+            new.min_instruments = new.terms["P_of_Template"].min_instruments
+            new.idq_file = new.terms["P_of_Template"].idq_file
+            new.counts_by_template_id = new.terms["P_of_Template"].counts_by_template_id
+            new.population_model_file = new.terms["P_of_Template"].population_model_file
+            new.triggerrates = new.terms["P_of_tref_Dh"].triggerrates
+            new.delta_t = new.terms["P_of_tref_Dh"].delta_t
+            new.horizon_history = new.terms["P_of_tref_Dh"].horizon_history
+            new.horizon_factors = new.terms["P_of_tref_Dh"].horizon_factors
+            new.dtdphi_file = new.terms["P_of_dt_dphi"].dtdphi_file
+            new.snr_chisq_lnpdf_noise = new.terms[
+                "P_of_SNR_chisq"
+            ].snr_chisq_lnpdf_noise
+            new.snr_chisq_lnpdf_signal = new.terms[
+                "P_of_SNR_chisq"
+            ].snr_chisq_lnpdf_signal
         return new
 
     @classmethod
@@ -2854,7 +2868,9 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
             xmldoc = ligolw_utils.load_url(
                 url, verbose=verbose, contenthandler=cls.LIGOLWContentHandler
             )
-            return cls.from_xml(xmldoc, LIGOLW_BASE_NAME)
+            out = cls.from_xml(xmldoc, LIGOLW_BASE_NAME)
+            xmldoc.unlink()
+            return out
 
     def save(self, url, process_name=None, process_params=None, verbose=False):
         xmldoc = self.to_xml()
@@ -2864,6 +2880,7 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
             )
             process.set_end_time_now()
         ligolw_utils.write_url(xmldoc, url, verbose=verbose)
+        xmldoc.unlink()
 
     def save_fileobj(self, fileobj, process_name=None, process_params=None):
         xmldoc = self.to_xml()
@@ -2873,6 +2890,7 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
             )
             process.set_end_time_now()
         ligolw_utils.write_fileobj(xmldoc, fileobj)
+        xmldoc.unlink()
 
     @classmethod
     def fake(cls, instruments):

@@ -31,7 +31,6 @@ import time
 
 import numpy
 import scipy
-from lal import rate
 from ligo.lw import array as ligolw_array
 from ligo.lw import ligolw, lsctables
 from ligo.lw import param as ligolw_param
@@ -44,7 +43,7 @@ from tqdm import tqdm
 from strike import stats as gstlalstats
 from strike import utilities as strikeutils
 from strike.plots import stats as plotstats
-from strike.stats import likelihood_ratio
+from strike.stats import likelihood_ratio, rate
 
 LIGOLW_BASE_NAME = "strike_stats"
 
@@ -588,9 +587,11 @@ class RankingStatPDF(object):
             url, verbose=verbose, contenthandler=cls.LIGOLWContentHandler
         )
         if gstlal:
-            return cls.from_xml(xmldoc, "gstlal_inspiral_likelihood", "gstlal_inspiral_rankingstatpdf")
+            out = cls.from_xml(xmldoc, "gstlal_inspiral_likelihood", "gstlal_inspiral_rankingstatpdf")
         else:
-            return cls.from_xml(xmldoc, LIGOLW_BASE_NAME)
+            out = cls.from_xml(xmldoc, LIGOLW_BASE_NAME)
+        xmldoc.unlink()
+        return out
 
     def save(self, url, process_name=None, process_params=None, verbose=False):
         xmldoc = self.to_xml()
@@ -600,6 +601,7 @@ class RankingStatPDF(object):
             )
             process.set_end_time_now()
         ligolw_utils.write_url(xmldoc, url, verbose=verbose)
+        xmldoc.unlink()
 
     def save_fileobj(self, fileobj, process_name=None, process_params=None):
         xmldoc = self.to_xml()
@@ -609,6 +611,7 @@ class RankingStatPDF(object):
             )
             process.set_end_time_now()
         ligolw_utils.write_fileobj(xmldoc, fileobj)
+        xmldoc.unlink()
 
 
 #

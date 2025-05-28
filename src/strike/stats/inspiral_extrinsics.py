@@ -38,8 +38,8 @@ import lal
 import lalsimulation
 import numpy
 import scipy
-from lal import rate
-from lalburst import snglcoinc
+from strike.stats import rate
+from strike.stats import snglcoinc
 from ligo.lw import array as ligolw_array
 from ligo.lw import ligolw, lsctables
 from ligo.lw import param as ligolw_param
