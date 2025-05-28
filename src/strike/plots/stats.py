@@ -23,7 +23,7 @@ from matplotlib import pyplot
 from matplotlib import figure
 from matplotlib.backends.backend_agg import FigureCanvasAgg as FigureCanvas
 
-from lalburst.snglcoinc import light_travel_time
+from strike.stats.snglcoinc import light_travel_time
 
 from strike.plots import util as plotutil
 
