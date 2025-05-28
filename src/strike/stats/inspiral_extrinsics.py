@@ -35,7 +35,6 @@ import sys
 
 import h5py
 import lal
-import lalsimulation
 import numpy
 import scipy
 from strike.stats import rate
