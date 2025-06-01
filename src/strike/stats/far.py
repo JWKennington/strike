@@ -225,12 +225,12 @@ class RankingStatPDF(object):
                 time.sleep(1.5)
             while threads:
                 p, q = threads.pop(0)
+                if p.exitcode:
+                    raise Exception("sampling thread failed")
                 signal_counts, noise_counts = q.get()
                 self.signal_lr_lnpdf.array += signal_counts
                 self.noise_lr_lnpdf.array += noise_counts
                 p.join()
-                if p.exitcode:
-                    raise Exception("sampling thread failed")
         else:
             import queue
 
