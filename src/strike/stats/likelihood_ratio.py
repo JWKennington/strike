@@ -1098,6 +1098,7 @@ class P_of_dt_dphi_given_tref_Template(PFactor):
                 cls.time_phase_snr = inspiral_extrinsics.TimePhaseSNR.from_hdf5(
                     dtdphi_file, instruments=instruments
                 )
+                print("loading file: %s" % dtdphi_file)
             else:
                 filename = os.path.join(
                     data.get_data_root_path(), "inspiral_dtdphi_pdf.h5"
