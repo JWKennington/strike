@@ -11,6 +11,7 @@ searches = {
         "chi_bin_min": 0.00001,
         "chi_bin_max": 10,
         "chi_bin_num": 500,
+        "highpass_filter": True,
     }
 }
 
@@ -21,6 +22,7 @@ default = {
     "chi_bin_min": 0.001,
     "chi_bin_max": 0.2,
     "chi_bin_num": 280,
+    "highpass_filter": False,
 }
 
 
