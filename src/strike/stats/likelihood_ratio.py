@@ -41,6 +41,8 @@ from scipy import interpolate, stats
 from scipy.stats import binom
 from tqdm import tqdm
 
+from strike.config import get_analysis_config
+
 # FIXME:  caution, this information might get organized differently later.
 # for now we just need to figure out where the gstlal-inspiral directory in
 # share/ is.  don't write anything that assumes that this module will
@@ -54,6 +56,8 @@ from strike.stats import (
     trigger_rate,
 )
 from strike.utilities.initializer import initializer
+
+default_config = get_analysis_config()["default"]
 
 __all__ = [
     "PFactor",
@@ -71,8 +75,6 @@ __all__ = [
 TYPICAL_HORIZON_DISTANCE = 150.0
 
 LIGOLW_BASE_NAME = "strike_stats"
-
-
 
 
 # utility function to make an idq interpolator from an h5 file
@@ -505,9 +507,10 @@ class P_of_Template(PFactor):
         """
         Load the population model from the given file.
         """
-        if cls.population_model is None or not numpy.isin(
-                template_ids, cls.population_model.template_ids
-            ).all():
+        if (
+            cls.population_model is None
+            or not numpy.isin(template_ids, cls.population_model.template_ids).all()
+        ):
             print("Loading population model")
             cls.population_model = inspiral_intrinsics.SourcePopulationModel(
                 template_ids=template_ids, filename=population_model_file
@@ -1214,30 +1217,17 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
     snr_min = 4
     snr_max = 1e9
     # netsnr_max = 1000
-    chi2_over_snr2_min = 1e-10
-    chi2_over_snr2_max = 1e10
-
-    #
-    # SNR, \chi^2 binning definition
-    #
-    snr_chi_binning = rate.NDBins(
-        (
-            rate.ATanLogarithmicBins(2.6, 26.0, 300),
-            rate.ATanLogarithmicBins(0.001, 0.2, 280),
-        )
-    )
-    snr_combochi_binning = rate.NDBins(
-        (
-            rate.ATanLogarithmicBins(2.6, 26.0, 300),
-            rate.ATanLogarithmicBins(0.001, 0.2, 280),
-        )
-    )
 
     # NOTE : this decorator automatically set all the arguments in __init__()
     # as its attributes.
     @initializer
     def __init__(
         self,
+        chi2_over_snr2_min: float = default_config["chi2_over_snr2_min"],
+        chi2_over_snr2_max: float = default_config["chi2_over_snr2_max"],
+        chi_bin_min: float = default_config["chi_bin_min"],
+        chi_bin_max: float = default_config["chi_bin_max"],
+        chi_bin_num: int = default_config["chi_bin_num"],
         snr_chisq_lnpdf_noise: dict = None,
         snr_chisq_lnpdf_signal: dict = None,
         snr_chisq_lnpdf_zerolag: dict = None,
@@ -1267,6 +1257,22 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
         # python/stats/inspiral_extrinsics.py#L871
         # NOTE, with this factorization calling this "numerator" is probably a
         # bad idea.^^
+
+        #
+        # SNR, \chi^2 binning definition
+        #
+        self.snr_chi_binning = rate.NDBins(
+            (
+                rate.ATanLogarithmicBins(2.6, 26.0, 300),
+                rate.ATanLogarithmicBins(chi_bin_min, chi_bin_max, chi_bin_num),
+            )
+        )
+        self.snr_combochi_binning = rate.NDBins(
+            (
+                rate.ATanLogarithmicBins(2.6, 26.0, 300),
+                rate.ATanLogarithmicBins(chi_bin_min, chi_bin_max, chi_bin_num),
+            )
+        )
 
         #
         # install SNR, chi^2 PDFs for noise model.
@@ -2369,9 +2375,6 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
     class LIGOLWContentHandler(ligolw.LIGOLWContentHandler):
         pass
 
-    # network SNR threshold
-    network_snrsq_threshold = 49.0
-
     # NOTE : this decorator automatically set all the arguments in __init__()
     # as its attributes.
     @initializer
@@ -2380,6 +2383,7 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
         template_ids: tuple = None,
         instruments: frozenset = frozenset(("H1", "L1", "V1")),
         min_instruments: int = 1,
+        network_snrsq_threshold: float = default_config["network_snrsq_threshold"],
         counts_by_template_id: dict = None,
         population_model_file: str = None,
         dtdphi_file: str = None,
