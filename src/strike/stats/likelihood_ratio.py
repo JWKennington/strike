@@ -1929,6 +1929,22 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
                 # never write PDFs to disk without ensuring the
                 # normalization metadata is up to date
             setattr(self, f"snr_chisq_lnpdf_{signal_noise_zerolag}", snr_chisq_lnpdfs)
+        for attr in [
+            "chi2_over_snr2_min",
+            "chi2_over_snr2_max",
+            "chi_bin_min",
+            "chi_bin_max",
+            "chi_bin_num",
+        ]:
+            try:
+                value = ligolw_param.get_pyvalue(xml, attr)
+            except ValueError:
+                # NOTE: This might silently do the wrong thing. However, at the
+                # time this change was introduced, every LR file created was using
+                # the values in the default config, so we do not expect to run
+                # into a situation where this is doing the wrong thing.
+                value = default_config[attr]
+            setattr(self, attr, value)
         try:
             elem = rate.BinnedArray.get_xml_root(xml, "remove_counts_times")
             self.remove_counts_times = ligolw_array.get_array(
