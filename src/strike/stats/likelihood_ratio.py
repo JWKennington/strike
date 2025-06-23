@@ -240,8 +240,8 @@ class PFactor(object):
         new = type(self)(
             delta_t=self.delta_t,
             template_ids=self.template_ids,
-            instrument=self.instruments,
-            min_instrument=self.min_instruments,
+            instruments=self.instruments,
+            min_instruments=self.min_instruments,
             idq_file=self.idq_file,
             dtdphi_file=self.dtdphi_file,
         )
@@ -1629,6 +1629,14 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
             lnpdfs_new = getattr(new, f"snr_chisq_lnpdf_{signal_noise_zerolag}")
             for key, lnpdf in lnpdfs_self.items():
                 lnpdfs_new[key] = lnpdf.copy()
+        for attr in [
+            "chi2_over_snr2_min",
+            "chi2_over_snr2_max",
+            "chi_bin_min",
+            "chi_bin_max",
+            "chi_bin_num",
+        ]:
+            setattr(new, attr, getattr(self, attr))
         for chi_type in ("chi", "combochi"):
             setattr(
                 new,
@@ -1888,6 +1896,14 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
                 # normalization metadata is up to date
                 lnpdf.normalize()
                 xml.appendChild(lnpdf.to_xml(key))
+        for attr in [
+            "chi2_over_snr2_min",
+            "chi2_over_snr2_max",
+            "chi_bin_min",
+            "chi_bin_max",
+            "chi_bin_num",
+        ]:
+            xml.appendChild(ligolw_param.Param.from_pyvalue(attr, getattr(self, attr)))
         for chi_type in ("chi", "combochi"):
             ct = getattr(self, f"count_tracker_{chi_type}")
             for ifo in ct.keys():
@@ -2788,6 +2804,7 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
         if 1:  # with self.lock:
             new = super(LnLikelihoodRatio, self).copy(frankenstein=frankenstein)
             new.template_ids = new.terms["P_of_Template"].template_ids
+            new.instruments = new.terms["P_of_Template"].instruments
             new.min_instruments = new.terms["P_of_Template"].min_instruments
             new.idq_file = new.terms["P_of_Template"].idq_file
             new.counts_by_template_id = new.terms["P_of_Template"].counts_by_template_id
