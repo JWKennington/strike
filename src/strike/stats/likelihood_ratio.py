@@ -985,7 +985,7 @@ class P_of_ifos_given_tref(PFactor):
 class P_of_dt_dphi_given_tref_Template(PFactor):
     ligo_lw_default_name = "P_of_dt_dphi_given_tref_Template"
 
-    time_phase_snr = {}
+    time_phase_snr = None
 
     # NOTE : this decorator automatically set all the arguments in __init__()
     # as its attributes.
@@ -1096,25 +1096,26 @@ class P_of_dt_dphi_given_tref_Template(PFactor):
     def load_time_phase_snr(
         cls, dtdphi_file=None, instruments=("H1", "K1", "L1", "V1")
     ):
-        if dtdphi_file is None:
-            dtdphi_file = os.path.join(
-                data.get_data_root_path(), "inspiral_dtdphi_pdf.h5"
-            )
-            print(
-                "dtdphi_file is not set, so taking the file in the data config dir : %s"
-                % dtdphi_file
-            )
-        if dtdphi_file not in cls.time_phase_snr:
-            cls.time_phase_snr[dtdphi_file] = (
-                inspiral_extrinsics.TimePhaseSNR.from_hdf5(
+        if not cls.time_phase_snr:
+            if dtdphi_file is not None:
+                cls.time_phase_snr = inspiral_extrinsics.TimePhaseSNR.from_hdf5(
                     dtdphi_file, instruments=instruments
                 )
-            )
-            print("loading dtdphi file: %s" % dtdphi_file, file=sys.stderr)
+                print("loading file: %s" % dtdphi_file)
+            else:
+                filename = os.path.join(
+                    data.get_data_root_path(), "inspiral_dtdphi_pdf.h5"
+                )
+                cls.time_phase_snr = inspiral_extrinsics.TimePhaseSNR.from_hdf5(
+                    filename, instruments=instruments
+                )
+                print(
+                    "dtdphi_file is not set, so loading the file in the build : %s"
+                    % filename
+                )
         else:
             print(
-                "%s has already been loaded in a time_phase_snr dict so skipping it ..."
-                % dtdphi_file,
+                "time_phase_snr has already been populated as a class attribute so skipping loading the dtdphi file...",
                 file=sys.stderr,
             )
 
