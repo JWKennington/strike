@@ -2520,6 +2520,15 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
         logger.debug("LR terms")
         logger.debug("\n".join(key + ":" + str(val) for key, val in lnPs.items()))
         logger.debug("\n")
+        # FIXME: This is already done in the __call__ method of snglcoinc.LnLikelihoodRatioMixin
+        # Don't repeat this here and instead call that method here
+        if math.isinf(lnPs["numerator"]["total"]) and math.isinf(
+            lnPs["denominator"]["total"]
+        ):
+            if lnPs["numerator"]["total"] < 0.0 and lnPs["denominator"]["total"] < 0.0:
+                return NegInf
+            if lnPs["numerator"]["total"] > 0.0 and lnPs["denominator"]["total"] > 0.0:
+                warnings.warn("inf/inf encountered")
         return lnPs if terms_dict else lnPs["LR"]["total"]
 
     def kwargs_from_triggers(self, triggers, offsetvector):
