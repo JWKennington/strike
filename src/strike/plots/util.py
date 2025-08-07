@@ -15,19 +15,18 @@ from matplotlib.colors import hex2color
 golden_ratio = (1.0 + math.sqrt(5.0)) / 2.0
 
 
-def colour_from_instruments(
-    instruments,
-    colours={
-        "G1": numpy.array(hex2color("#222222")),
-        "H1": numpy.array(hex2color("#ee0000")),
-        "L1": numpy.array(hex2color("#4ba6ff")),
-        "V1": numpy.array(hex2color("#9b59b6")),
-        "K1": numpy.array(hex2color("#ffb200")),
-        "E1": numpy.array((1.0, 0.0, 0.0)),
-        "E2": numpy.array((0.0, 0.8, 0.0)),
-        "E3": numpy.array((1.0, 0.0, 1.0)),
-    },
-):
+def colour_from_instruments(instruments, colours=None):
+    if colours is None:
+        colours = {
+            "G1": numpy.array(hex2color("#222222")),
+            "H1": numpy.array(hex2color("#ee0000")),
+            "L1": numpy.array(hex2color("#4ba6ff")),
+            "V1": numpy.array(hex2color("#9b59b6")),
+            "K1": numpy.array(hex2color("#ffb200")),
+            "E1": numpy.array((1.0, 0.0, 0.0)),
+            "E2": numpy.array((0.0, 0.8, 0.0)),
+            "E3": numpy.array((1.0, 0.0, 1.0)),
+        }
     # mix colours additively
     colour = sum(map(colours.__getitem__, instruments))
     # use single-instrument colours as-given

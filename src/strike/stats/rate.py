@@ -1,3 +1,4 @@
+# type: ignore
 # Copyright (C) 2006--2021  Kipp Cannon
 #
 # This program is free software; you can redistribute it and/or modify it
@@ -38,7 +39,7 @@ smoothing contour plots.
 from functools import reduce
 
 try:
-    from fpconst import PosInf, NegInf
+    from fpconst import NegInf, PosInf
 except ImportError:
     # fpconst is not part of the standard library and might not
     # be available
@@ -46,8 +47,9 @@ except ImportError:
     NegInf = float("-inf")
 import itertools
 import math
-import numpy
 import random
+
+import numpy
 import scipy
 
 __numpy__version__ = tuple(map(int, numpy.__version__.strip().split(".")[:2]))
@@ -62,18 +64,14 @@ else:
 	# replacements are provided below
 	pass
 """
-from scipy.signal import signaltools
-
+import lal
+from lal import git_version, iterutils
 from ligo import segments
-
-from ligo.lw import ligolw
 from ligo.lw import array as ligolw_array
+from ligo.lw import ligolw
 from ligo.lw import param as ligolw_param
 from ligo.lw import types as ligolw_types
-import lal
-from lal import iterutils
-from lal import git_version
-
+from scipy.signal import signaltools
 
 __author__ = "Kipp Cannon <kipp.cannon@ligo.org>"
 __version__ = "git id %s" % git_version.id
@@ -1288,8 +1286,7 @@ class NDBins(tuple):
         Each co-ordinate can be anything the corresponding Bins
         instance will accept.
         """
-        return tuple(self._getitems[i](c) for i,c in enumerate(coords))
-
+        return tuple(self._getitems[i](c) for i, c in enumerate(coords))
 
     @property
     def shape(self):
@@ -1533,177 +1530,216 @@ def bins_spanned(bins, seglist):
 # =============================================================================
 #
 def interp1d(x, lo, hi, fill_value, coords0, z, dz_over_dcoords0):
-	if not lo < x < hi:
-		return fill_value
-	i = coords0.searchsorted(x) - 1
-	if math.isinf(z[i]):
-		return z[i]
-	return z[i] + (x - coords0[i]) * dz_over_dcoords0[i]
+    if not lo < x < hi:
+        return fill_value
+    i = coords0.searchsorted(x) - 1
+    if math.isinf(z[i]):
+        return z[i]
+    return z[i] + (x - coords0[i]) * dz_over_dcoords0[i]
 
-def interp2d(x, y, lox, hix, loy, hiy, coords0, coords1, dcoords0, dcoords1, z, dz0, dz1):
-	if not (lox < x < hix and loy < y < hiy):
-		return fill_value
-	i = coords0.searchsorted(x) - 1
-	j = coords1.searchsorted(y) - 1
-	dx = (x - coords0[i]) / dcoords0[i]
-	dy = (y - coords1[j]) / dcoords1[j]
-	if dx + dy <= 1.:
-		if math.isinf(z[i, j]):
-			return z[i, j]
-		return z[i, j] + dx * dz0[i, j] + dy * dz1[i, j]
-	if math.isinf(z[i + 1, j + 1]):
-		return z[i + 1, j + 1]
-	return z[i + 1, j + 1] + (1. - dx) * -dz0[i, j + 1] + (1. - dy) * -dz1[i + 1, j]
+
+def interp2d(
+    x, y, lox, hix, loy, hiy, coords0, coords1, dcoords0, dcoords1, z, dz0, dz1
+):
+    if not (lox < x < hix and loy < y < hiy):
+        return fill_value
+    i = coords0.searchsorted(x) - 1
+    j = coords1.searchsorted(y) - 1
+    dx = (x - coords0[i]) / dcoords0[i]
+    dy = (y - coords1[j]) / dcoords1[j]
+    if dx + dy <= 1.0:
+        if math.isinf(z[i, j]):
+            return z[i, j]
+        return z[i, j] + dx * dz0[i, j] + dy * dz1[i, j]
+    if math.isinf(z[i + 1, j + 1]):
+        return z[i + 1, j + 1]
+    return z[i + 1, j + 1] + (1.0 - dx) * -dz0[i, j + 1] + (1.0 - dy) * -dz1[i + 1, j]
+
 
 def interpNd(*coords, binnedarray, fill_value):
-	try:
-		return binnedarray[coords]
-	except IndexError:
-		return fill_value
+    try:
+        return binnedarray[coords]
+    except IndexError:
+        return fill_value
+
 
 class InterpBinnedArray:
-	def __init__(self, binnedarray, fill_value = 0.0):
-		"""
-		Wrapper constructing a scipy.interpolate interpolator from the
-		contents of a BinnedArray.  Only piecewise linear interpolators are
-		supported.  In 1 and 2 dimensions, scipy.interpolate.interp1d and
-		.interp2d is used, respectively.  In more than 2 dimensions
-		scipy.interpolate.LinearNDInterpolator is used.
-	
-		Example:
-	
-		One dimension
-	
-		>>> x = BinnedArray(NDBins((LinearBins(-0.5, 2.5, 3),)))
-		>>> x[0,] = 0
-		>>> x[1,] = 1
-		>>> x[2,] = 3
-		>>> y = InterpBinnedArray(x)
-		>>> y(0)
-		0.0
-		>>> y(1)
-		1.0
-		>>> y(2)
-		3.0
-		>>> y(0.5)
-		0.5
-		>>> y(1.5)
-		2.0
-	
-		Two dimensions
-	
-		>>> x = BinnedArray(NDBins((LinearBins(-0.5, 2.5, 3), LinearBins(-0.5, 1.5, 2))))
-		>>> x[0, 0] = 0
-		>>> x[0, 1] = 1
-		>>> x[1, 0] = 2
-		>>> x[1, 1] = 4
-		>>> x[2, 0] = 2
-		>>> x[2, 1] = 4
-		>>> y = InterpBinnedArray(x)
-		>>> y(0, 0)
-		0.0
-		>>> y(0, 1)
-		1.0
-		>>> y(1, 0)
-		2.0
-		>>> y(1, 1)
-		4.0
-		>>> y(2, 0)
-		2.0
-		>>> y(2, 1)
-		4.0
-		>>> y(0, 0.25)
-		0.25
-		>>> y(0, 0.75)
-		0.75
-		>>> y(0.25, 0)
-		0.5
-		>>> y(0.75, 0)
-		1.5
-		>>> y(0.25, 1)
-		1.75
-		>>> y(0.75, 1)
-		3.25
-		>>> y(1, 0.25)
-		2.5
-		>>> y(1, 0.75)
-		3.5
-	
-		BUGS:  Due to bugs in some versions of scipy and numpy, if an old
-		version of scipy and/or numpy is detected this code falls back to
-		home-grown piece-wise linear interpolator code for 1- and 2
-		dimensions that is slow, and in 3- and higher dimensions the
-		fall-back is to nearest-neighbour "interpolation".
-		"""
-		self.binnedarray=binnedarray
-		self.fill_value=fill_value
-	def __call__(self, *args):
-		binnedarray = self.binnedarray
-		fill_value = self.fill_value
-		# the upper and lower boundaries of the binnings are added as
-		# additional co-ordinates with the array being assumed to equal
-		# fill_value at those points.  this solves the problem of providing
-		# a valid function in the outer halves of the first and last bins.
-	
-		# coords[0] = co-ordinates along 1st dimension,
-		# coords[1] = co-ordinates along 2nd dimension,
-		# ...
-		coords = tuple(numpy.hstack((l[0], c, u[-1])) for l, c, u in zip(binnedarray.bins.lower(), binnedarray.bins.centres(), binnedarray.bins.upper()))
-	
-		# pad the contents of the binned array with 1 element of fill_value
-		# on each side in each dimension
-		z = binnedarray.at_centres()
-		z = numpy.pad(z, [(1, 1)] * z.ndim, mode = "constant", constant_values = [(fill_value, fill_value)] * z.ndim)
-	
-		# if any co-ordinates are infinite, remove them.  also remove
-		# degenerate co-ordinates from ends
-		slices = []
-		for c in coords:
-			finite_indexes, = numpy.isfinite(c).nonzero()
-			assert len(finite_indexes) != 0
-	
-			lo, hi = finite_indexes.min(), finite_indexes.max()
-	
-			while lo < hi and c[lo + 1] == c[lo]:
-				lo += 1
-			while lo < hi and c[hi - 1] == c[hi]:
-				hi -= 1
-			assert lo < hi
-	
-			slices.append(slice(lo, hi + 1))
-		coords = tuple(c[s] for c, s in zip(coords, slices))
-		z = z[tuple(slices)]
-	
-		# build the interpolator from the co-ordinates and array data.
-		# scipy/numpy interpolators return an array-like thing so we have
-		# to wrap them, in turn, in a float cast
-		if len(coords) == 1:
-			# FIXME:  remove when we can rely on a new-enough scipy
-			coords0 = coords[0]
-			lo, hi = coords[0][0], coords[0][-1]
-			with numpy.errstate(invalid = "ignore"):
-				dz_over_dcoords0 = (z[1:] - z[:-1]) / (coords0[1:] - coords0[:-1])
-			isinf = math.isinf
-			return interp1d(*args, lo=lo, hi=hi, fill_value=fill_value, coords0=coords0, z=z, dz_over_dcoords0=dz_over_dcoords0)
-			#return lambda x: interp1d(x, lo=lo, hi=hi, fill_value=fill_value, coords0=coords0, z=z, dz_over_dcoords0=dz_over_dcoords0)
-		elif len(coords) == 2:
-			# FIXME:  remove when we can rely on a new-enough scipy
-			coords0 = coords[0]
-			coords1 = coords[1]
-			lox, hix = coords0[0], coords0[-1]
-			loy, hiy = coords1[0], coords1[-1]
-			dcoords0 = coords0[1:] - coords0[:-1]
-			dcoords1 = coords1[1:] - coords1[:-1]
-			with numpy.errstate(invalid = "ignore"):
-				dz0 = z[1:,:] - z[:-1,:]
-				dz1 = z[:,1:] - z[:,:-1]
-			isinf = math.isinf
-			return interp2d(*args, lox=lox, hix=hix, loy=loy, hiy=hiy, coords0=coords0, coords1=coords1, dcoords0=dcoords0, dcoords1=dcoords1, z=z, dz0=dz0, dz1=dz1)
-			#return lambda x,y: interp2d(x, y, lox=lox, hix=hix, loy=loy, hiy=hiy, coords0=coords0, coords1=coords1, dcoords0=dcoords0, dcoords1=dcoords1, z=z, dz0=dz0, dz1=dz1)
-		else:
-			# FIXME:  remove when we can rely on a new-enough scipy
-			return interpNd(*args, binnedarray = binnedarray, fill_value = fill_value)
-			#return lambda coords: interpNd(*coords, binnedarray = binnedarray, fill_value = fill_value)
+    def __init__(self, binnedarray, fill_value=0.0):
+        """
+        Wrapper constructing a scipy.interpolate interpolator from the
+        contents of a BinnedArray.  Only piecewise linear interpolators are
+        supported.  In 1 and 2 dimensions, scipy.interpolate.interp1d and
+        .interp2d is used, respectively.  In more than 2 dimensions
+        scipy.interpolate.LinearNDInterpolator is used.
+
+        Example:
+
+        One dimension
+
+        >>> x = BinnedArray(NDBins((LinearBins(-0.5, 2.5, 3),)))
+        >>> x[0,] = 0
+        >>> x[1,] = 1
+        >>> x[2,] = 3
+        >>> y = InterpBinnedArray(x)
+        >>> y(0)
+        0.0
+        >>> y(1)
+        1.0
+        >>> y(2)
+        3.0
+        >>> y(0.5)
+        0.5
+        >>> y(1.5)
+        2.0
+
+        Two dimensions
+
+        >>> x = BinnedArray(NDBins((LinearBins(-0.5, 2.5, 3), LinearBins(-0.5, 1.5, 2))))
+        >>> x[0, 0] = 0
+        >>> x[0, 1] = 1
+        >>> x[1, 0] = 2
+        >>> x[1, 1] = 4
+        >>> x[2, 0] = 2
+        >>> x[2, 1] = 4
+        >>> y = InterpBinnedArray(x)
+        >>> y(0, 0)
+        0.0
+        >>> y(0, 1)
+        1.0
+        >>> y(1, 0)
+        2.0
+        >>> y(1, 1)
+        4.0
+        >>> y(2, 0)
+        2.0
+        >>> y(2, 1)
+        4.0
+        >>> y(0, 0.25)
+        0.25
+        >>> y(0, 0.75)
+        0.75
+        >>> y(0.25, 0)
+        0.5
+        >>> y(0.75, 0)
+        1.5
+        >>> y(0.25, 1)
+        1.75
+        >>> y(0.75, 1)
+        3.25
+        >>> y(1, 0.25)
+        2.5
+        >>> y(1, 0.75)
+        3.5
+
+        BUGS:  Due to bugs in some versions of scipy and numpy, if an old
+        version of scipy and/or numpy is detected this code falls back to
+        home-grown piece-wise linear interpolator code for 1- and 2
+        dimensions that is slow, and in 3- and higher dimensions the
+        fall-back is to nearest-neighbour "interpolation".
+        """
+        self.binnedarray = binnedarray
+        self.fill_value = fill_value
+
+    def __call__(self, *args):
+        binnedarray = self.binnedarray
+        fill_value = self.fill_value
+        # the upper and lower boundaries of the binnings are added as
+        # additional co-ordinates with the array being assumed to equal
+        # fill_value at those points.  this solves the problem of providing
+        # a valid function in the outer halves of the first and last bins.
+
+        # coords[0] = co-ordinates along 1st dimension,
+        # coords[1] = co-ordinates along 2nd dimension,
+        # ...
+        coords = tuple(
+            numpy.hstack((l[0], c, u[-1]))
+            for l, c, u in zip(
+                binnedarray.bins.lower(),
+                binnedarray.bins.centres(),
+                binnedarray.bins.upper(),
+            )
+        )
+
+        # pad the contents of the binned array with 1 element of fill_value
+        # on each side in each dimension
+        z = binnedarray.at_centres()
+        z = numpy.pad(
+            z,
+            [(1, 1)] * z.ndim,
+            mode="constant",
+            constant_values=[(fill_value, fill_value)] * z.ndim,
+        )
+
+        # if any co-ordinates are infinite, remove them.  also remove
+        # degenerate co-ordinates from ends
+        slices = []
+        for c in coords:
+            (finite_indexes,) = numpy.isfinite(c).nonzero()
+            assert len(finite_indexes) != 0
+
+            lo, hi = finite_indexes.min(), finite_indexes.max()
+
+            while lo < hi and c[lo + 1] == c[lo]:
+                lo += 1
+            while lo < hi and c[hi - 1] == c[hi]:
+                hi -= 1
+            assert lo < hi
+
+            slices.append(slice(lo, hi + 1))
+        coords = tuple(c[s] for c, s in zip(coords, slices))
+        z = z[tuple(slices)]
+
+        # build the interpolator from the co-ordinates and array data.
+        # scipy/numpy interpolators return an array-like thing so we have
+        # to wrap them, in turn, in a float cast
+        if len(coords) == 1:
+            # FIXME:  remove when we can rely on a new-enough scipy
+            coords0 = coords[0]
+            lo, hi = coords[0][0], coords[0][-1]
+            with numpy.errstate(invalid="ignore"):
+                dz_over_dcoords0 = (z[1:] - z[:-1]) / (coords0[1:] - coords0[:-1])
+            isinf = math.isinf
+            return interp1d(
+                *args,
+                lo=lo,
+                hi=hi,
+                fill_value=fill_value,
+                coords0=coords0,
+                z=z,
+                dz_over_dcoords0=dz_over_dcoords0,
+            )
+            # return lambda x: interp1d(x, lo=lo, hi=hi, fill_value=fill_value, coords0=coords0, z=z, dz_over_dcoords0=dz_over_dcoords0)
+        elif len(coords) == 2:
+            # FIXME:  remove when we can rely on a new-enough scipy
+            coords0 = coords[0]
+            coords1 = coords[1]
+            lox, hix = coords0[0], coords0[-1]
+            loy, hiy = coords1[0], coords1[-1]
+            dcoords0 = coords0[1:] - coords0[:-1]
+            dcoords1 = coords1[1:] - coords1[:-1]
+            with numpy.errstate(invalid="ignore"):
+                dz0 = z[1:, :] - z[:-1, :]
+                dz1 = z[:, 1:] - z[:, :-1]
+            isinf = math.isinf
+            return interp2d(
+                *args,
+                lox=lox,
+                hix=hix,
+                loy=loy,
+                hiy=hiy,
+                coords0=coords0,
+                coords1=coords1,
+                dcoords0=dcoords0,
+                dcoords1=dcoords1,
+                z=z,
+                dz0=dz0,
+                dz1=dz1,
+            )
+            # return lambda x,y: interp2d(x, y, lox=lox, hix=hix, loy=loy, hiy=hiy, coords0=coords0, coords1=coords1, dcoords0=dcoords0, dcoords1=dcoords1, z=z, dz0=dz0, dz1=dz1)
+        else:
+            # FIXME:  remove when we can rely on a new-enough scipy
+            return interpNd(*args, binnedarray=binnedarray, fill_value=fill_value)
+            # return lambda coords: interpNd(*coords, binnedarray = binnedarray, fill_value = fill_value)
 
 
 class BinnedArray(object):
@@ -1808,6 +1844,13 @@ class BinnedArray(object):
 
     def __len__(self):
         return len(self.array)
+
+    def __eq__(self, value):
+        return (
+            isinstance(value, BinnedArray)
+            and self.bins == value.bins
+            and numpy.array_equal(self.array, value.array)
+        )
 
     def __iadd__(self, other):
         """
@@ -1983,8 +2026,6 @@ class BinnedArray(object):
 #
 
 
-
-
 #
 # =============================================================================
 #
@@ -2098,6 +2139,14 @@ class BinnedDensity(BinnedArray):
         super(BinnedDensity, self).__init__(*args, **kwargs)
         self.count = BinnedArray(self.bins, array=self.array)
         self.volume = self.bins.volumes()
+
+    def __eq__(self, value):
+        return (
+            isinstance(value, BinnedDensity)
+            and super(BinnedDensity, self).__eq__(value)
+            and (self.volume == value.volume).all()
+            and self.count == value.count
+        )
 
     def __getitem__(self, coords):
         coords = self.bins(*coords)
@@ -2246,6 +2295,13 @@ class BinnedLnPDF(BinnedDensity):
     def __init__(self, *args, **kwargs):
         super(BinnedLnPDF, self).__init__(*args, **kwargs)
         self.normalize()
+
+    def __eq__(self, other):
+        return (
+            isinstance(other, BinnedLnPDF)
+            and super(BinnedLnPDF, self).__eq__(other)
+            and self.norm == other.norm
+        )
 
     def __getitem__(self, coords):
         return numpy.log(super(BinnedLnPDF, self).__getitem__(coords)) - self.norm

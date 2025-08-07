@@ -1,4 +1,7 @@
-"""A program to marginalize the likelihood pdfs in noise across mass bins for a gstlal inspiral analysis."""
+"""A program to marginalize the likelihood pdfs in noise across mass bins.
+
+For a gstlal inspiral analysis.
+"""
 
 # Copyright (C) 2009-2013  Kipp Cannon, Chad Hanna, Drew Keppel
 # Copyright (C) 2024 Leo Tsukada
@@ -13,10 +16,12 @@
 #
 
 
+from __future__ import annotations
+
 import os
 import pathlib
 from argparse import ArgumentParser
-from typing import List, Union
+from typing import List, Optional, Union
 
 from lal.utils import CacheEntry
 
@@ -42,18 +47,33 @@ def parse_command_line():
         "--marginalize",
         metavar="{likelihood-ratio|ranking-stat-pdf}",
         default="likelihood-ratio",
-        help="Set which set of PDFs to marginalize, the ranking statistics themselves, or the distributions of ranking statistic values (default: likelihood-ratio).",
+        help=(
+            "Set which set of PDFs to marginalize, the ranking statistics "
+            "themselves, or the distributions of ranking statistic values "
+            "(default: likelihood-ratio)."
+        ),
     )
     parser.add_argument(
         "--density-estimate-zero-lag",
         action="store_true",
-        help="Apply density estimation algorithm to zero-lag PDFs (default: do not).  Requires --marginalize=ranking-stat-pdf.  In the online analysis, the ingested zero-lag histograms contain raw bin counts, but the consumer of this program's output requires the PDFs to be properly density-estimated, so we provide the option of performing that operation here as a courtesy.  This will probably work differently one day.",
+        help=(
+            "Apply density estimation algorithm to zero-lag PDFs (default: "
+            "do not). Requires --marginalize=ranking-stat-pdf. In the online "
+            "analysis, the ingested zero-lag histograms contain raw bin "
+            "counts, but the consumer of this program's output requires the "
+            "PDFs to be properly density-estimated, so we provide the option "
+            "of performing that operation here as a courtesy. This will "
+            "probably work differently one day."
+        ),
     )
     parser.add_argument(
         "-o",
         "--output",
         metavar="filename",
-        help="Set the output LIKELIHOOD_RATIO/RANK_STAT_PDF file name (default = write to stdout).",
+        help=(
+            "Set the output LIKELIHOOD_RATIO/RANK_STAT_PDF file name "
+            "(default = write to stdout)."
+        ),
     )
     parser.add_argument(
         "-i",
@@ -62,7 +82,11 @@ def parse_command_line():
         action="append",
         default=[],
         nargs="*",
-        help="Set the input LIKELIHOOD_RATIO/RANK_STAT_PDF file name. This can be given multiple times, being separated by a space, e.g., --input filename1 filename2 filename3.",
+        help=(
+            "Set the input LIKELIHOOD_RATIO/RANK_STAT_PDF file name. This "
+            "can be given multiple times, being separated by a space, e.g., "
+            "--input filename1 filename2 filename3."
+        ),
     )
     parser.add_argument(
         "--input-cache",
@@ -79,7 +103,8 @@ def parse_command_line():
         )
     if options.density_estimate_zero_lag and options.marginalize != "ranking-stat-pdf":
         raise ValueError(
-            "--density-estimate-zero-lag cannot be set unless --marginalize=ranking-stat-pdf"
+            "--density-estimate-zero-lag cannot be set unless "
+            "--marginalize=ranking-stat-pdf"
         )
 
     if options.input_cache:
@@ -108,7 +133,7 @@ def marginalize_likelihood(
     input: List[str],
     output: Union[str, pathlib.Path],
     marginalize: str = "likelihood-ratio",
-    process_params: dict = None,
+    process_params: Optional[dict] = None,
     ignore_missing: bool = False,
     density_estimate_zero_lag: bool = False,
     verbose: bool = False,

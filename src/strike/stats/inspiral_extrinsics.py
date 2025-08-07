@@ -5,10 +5,19 @@
 # Copyright (C) 2016,2017  Kipp Cannon
 # Copyright (C) 2024  Leo Tsukada
 
-import warnings
+import itertools
+import sys
 
-from strike.utilities import data
-from strike.utilities.data import IfoCombo
+import h5py
+import lal
+import numpy
+import scipy
+from ligo.lw import array as ligolw_array
+from scipy import spatial, stats
+from tqdm import tqdm
+
+from strike import stats as strikestats
+from strike.stats import rate
 
 #
 # =============================================================================
@@ -19,38 +28,9 @@ from strike.utilities.data import IfoCombo
 #
 
 
-try:
-    from fpconst import NaN, NegInf, PosInf
-except ImportError:
-    # fpconst is not part of the standard library and might not be
-    # available
-    NaN = float("nan")
-    NegInf = float("-inf")
-    PosInf = float("+inf")
-import itertools
-import math
-import os
-import random
-import sys
-
-import h5py
-import lal
-import numpy
-import scipy
-from strike.stats import rate
-from strike.stats import snglcoinc
-from ligo.lw import array as ligolw_array
-from ligo.lw import ligolw, lsctables
-from ligo.lw import param as ligolw_param
-from ligo.lw import utils as ligolw_utils
-from scipy import spatial, stats
-from tqdm import tqdm
-
-# FIXME:  caution, this information might get organized differently later.
-# for now we just need to figure out where the gstlal-inspiral directory in
-# share/ is.  don't write anything that assumes that this module will
-# continue to define any of these symbols
-from strike import stats as strikestats
+NaN = float("nan")
+NegInf = float("-inf")
+PosInf = float("+inf")
 
 __all__ = [
     "TimePhaseSNR",
@@ -76,18 +56,26 @@ The probabilities are factored in the following way:
 
     P(\vec{\rho}, \vec{t}, \vec{\phi}, \vec{O} | \vec{D_H}, s)
     =
-    \underbrace{P(\vec{\rho}, \vec{t}, \vec{\phi} | \vec{O}, \vec{D_H}, s)}_{\mathrm{1:\,TimePhaseSNR()}}
+    \underbrace{P(\vec{\rho}, \vec{t}, \vec{\phi} | \vec{O}, \vec{D_H}, s)}_{
+        \mathrm{1:\,TimePhaseSNR()}}
     \times
-    \underbrace{P(\vec{O} | \vec{D_H}, s)}_{\mathrm{2:\,p\_of\_instruments\_given\_horizons()}}
+    \underbrace{P(\vec{O} | \vec{D_H}, s)}_{
+        \mathrm{2:\,p\_of\_instruments\_given\_horizons()}}
 
 where:
 
-* :math:`\vec{\rho}` denotes the vector of SNRs with one component from each detector
-* :math:`\vec{t}`     denotes the vector of end time with one component from each detector
-* :math:`\vec{\phi}`  denotes the vector of measured phases with one component from each detector
-* :math:`\vec{O}`     denotes the vector of observing IFOs with one component from each detector.  Strictly speaking this is just a label that describes what detectors the components of the other vectors correspond to
-* :math:`\vec{D_H}`   denotes the vector of horizon distances with one component from each detector
-* :math:`s`            denotes the signal hypothesis
+* :math:`\vec{\rho}` denotes the vector of SNRs with one component from each
+  detector
+* :math:`\vec{t}` denotes the vector of end time with one component from each
+  detector
+* :math:`\vec{\phi}` denotes the vector of measured phases with one component
+  from each detector
+* :math:`\vec{O}` denotes the vector of observing IFOs with one component from
+  each detector. Strictly speaking this is just a label that describes what
+  detectors the components of the other vectors correspond to
+* :math:`\vec{D_H}` denotes the vector of horizon distances with one component
+  from each detector
+* :math:`s` denotes the signal hypothesis
 
 See the following for details:
 
@@ -105,7 +93,7 @@ See the following for details:
 #
 
 
-class NumeratorSNRCHIPDF(rate.BinnedLnPDF):
+class NumeratorSNRCHIPDF(rate.BinnedLnPDF):  # type: ignore[name-defined]
     """
     Reports ln P(chi^2/rho^2 | rho, signal)
     """
@@ -121,6 +109,14 @@ class NumeratorSNRCHIPDF(rate.BinnedLnPDF):
         self.volume.shape = (1, len(self.volume))
         self.volume = numpy.repeat(self.volume, len(self.bins[0]), 0)
         self.norm = numpy.zeros((len(self.bins[0]), 1))
+
+    def __eq__(self, other):
+        return (
+            isinstance(other, NumeratorSNRCHIPDF)
+            and self.count == other.count
+            and (self.volume == other.volume).all()
+            and (self.norm == other.norm).all()
+        )
 
     def __getitem__(self, coords):
         return (
@@ -209,7 +205,9 @@ class NumeratorSNRCHIPDF(rate.BinnedLnPDF):
                 (lambda_sum + lambda_etasq_sum_mismatch) / df / norm / snr2
             )
             chi2_grid = numpy.outer(1.0 / bias_correction, rcoss)
-            # arr[snrindices, rcossindices] += strikestats.ncx2pdf(chi2_grid, df[:, numpy.newaxis], 1e-20) / bias_correction[:, numpy.newaxis]
+            # arr[snrindices, rcossindices] += strikestats.ncx2pdf(
+            #     chi2_grid, df[:, numpy.newaxis], 1e-20
+            # ) / bias_correction[:, numpy.newaxis]
             logarr = numpy.logaddexp(
                 logarr,
                 stats.chi2.logpdf(chi2_grid, df[:, numpy.newaxis])
@@ -282,53 +280,6 @@ class NumeratorSNRCHIPDF(rate.BinnedLnPDF):
         # add to lnpdf
         lnpdf.array += arr
 
-    @staticmethod
-    def add_glitch_model(
-        lnpdf, n, prefactors_range, df, inv_snr_pow=4.0, snr_min=3.5, verbose=False
-    ):
-        if df <= 0.0:
-            raise ValueError(f"require df >= 0: {repr(df)}")
-        pfs = numpy.linspace(prefactors_range[0], prefactors_range[1], 100)
-
-        # FIXME:  except for the low-SNR cut, the slicing is done
-        # to work around various overflow and loss-of-precision
-        # issues in the extreme parts of the domain of definition.
-        # it would be nice to identify the causes of these and
-        # either fix them or ignore them one-by-one with a comment
-        # explaining why it's OK to ignore the ones being ignored.
-        # for example, computing snrchi2 by exponentiating the sum
-        # of the logs of the terms might permit its evaluation
-        # everywhere on the domain.  can ncx2pdf() be made to work
-        # everywhere?
-        snrindices, rcossindices = lnpdf.bins[snr_min:1e10, 1e-10:1e10]
-        snr, dsnr = (
-            lnpdf.bins[0].centres()[snrindices],
-            lnpdf.bins[0].upper()[snrindices] - lnpdf.bins[0].lower()[snrindices],
-        )
-        rcoss, drcoss = (
-            lnpdf.bins[1].centres()[rcossindices],
-            lnpdf.bins[1].upper()[rcossindices] - lnpdf.bins[1].lower()[rcossindices],
-        )
-
-        snr2 = snr**2.0
-        snrchi2 = numpy.outer(snr2, rcoss) * df
-
-        arr = numpy.zeros_like(lnpdf.array)
-        for pf in tqdm(pfs, disable=not verbose):
-            arr[snrindices, rcossindices] += strikestats.ncx2pdf(
-                snrchi2, df, numpy.array([pf * snr2]).T
-            )
-
-        # convert to counts by multiplying by bin volume, and also
-        # multiply by an SNR powr law
-        arr[snrindices, rcossindices] *= numpy.outer(dsnr / snr**inv_snr_pow, drcoss)
-
-        # normalize to a total count of n
-        arr *= n / arr.sum()
-
-        # add to lnpdf
-        lnpdf.array += arr
-
     def to_xml(self, *args, **kwargs):
         elem = super(rate.BinnedLnPDF, self).to_xml(*args, **kwargs)
         elem.appendChild(ligolw_array.Array.build("norm", self.norm))
@@ -370,19 +321,6 @@ def chunker(seq, size, start=None, stop=None):
     return (seq[pos : pos + size] for pos in range(start, stop, size))
 
 
-def normsq_along_one(x):
-    """
-    Compute the dot product squared along the first dimension in a fast
-    way.  Only works for real floats and numpy arrays.  Not really for
-    general use.
-
-    >>> normsq_along_one(numpy.array([[1., 2., 3.], [2., 4., 6.]]))
-    array([ 14.,  56.])
-
-    """
-    return numpy.add.reduce(x * x, axis=(1,))
-
-
 def margprob(Dmat):
     """
     Compute the marginalized probability along the second dimension of a
@@ -394,26 +332,31 @@ def margprob(Dmat):
 
     out = []
     for D in Dmat:
+        if not D.size:
+            out.append(numpy.nan)
+            continue
         D = D[numpy.isfinite(D)]
         step = max(int(len(D) / 65536.0), 1)
         D = D[::step]
         if len(D) == 65537:
             out.append(step * scipy.integrate.romb(numpy.exp(-(D**2) / 2.0)))
         else:
-            out.append(step * scipy.integrate.simps(numpy.exp(-(D**2) / 2.0)))
+            out.append(step * scipy.integrate.simpson(numpy.exp(-(D**2) / 2.0)))
     return out
 
 
 def instrument_combos(instruments, min_instruments=2):
     """
-    Given a list of instrument produce all the possible combinations of min_instruents or greater, e.g.,
+    Given a list of instrument produce all the possible combinations of
+    min_instruents or greater, e.g.,
 
     >>> instrument_combos(("H1","V1","L1"), min_instruments = 3)
     (('H1', 'L1', 'V1'),)
     >>> instrument_combos(("H1","V1","L1"), min_instruments = 2)
     (('H1', 'L1'), ('H1', 'L1', 'V1'), ('H1', 'V1'), ('L1', 'V1'))
     >>> instrument_combos(("H1","V1","L1"), min_instruments = 1)
-    (('H1',), ('H1', 'L1'), ('H1', 'L1', 'V1'), ('H1', 'V1'), ('L1',), ('L1', 'V1'), ('V1',))
+    (('H1',), ('H1', 'L1'), ('H1', 'L1', 'V1'), ('H1', 'V1'), ('L1',),
+     ('L1', 'V1'), ('V1',))
 
     **NOTE**: these combos are always returned in alphabetical order
 
@@ -437,7 +380,7 @@ def instrument_combos(instruments, min_instruments=2):
 
 
 class TimePhaseSNR(object):
-    """
+    r"""
     The goal of this is to compute:
 
     .. math::
@@ -452,7 +395,8 @@ class TimePhaseSNR(object):
 
             P(\\vec{\\rho}, \\vec{t}, \\vec{\phi} | \\vec{O}, \\vec{D_H}, s)
             \\approx
-            P(\\vec{\\rho_{\mathrm{1\,Mpc}}}, \\vec{t}, \\vec{\phi} | \\vec{O}, \\vec{D_H}, s) \\times |\\vec{\\rho}|^{-4}
+            P(\\vec{\\rho_{\mathrm{1\,Mpc}}}, \\vec{t}, \\vec{\phi} | \\vec{O},
+              \\vec{D_H}, s) \\times |\\vec{\\rho}|^{-4}
 
 
     We reduce the dimensionality by computing things relative to the first
@@ -460,7 +404,8 @@ class TimePhaseSNR(object):
     e.g.,
 
     .. math::
-                    P(\\vec{D_{\mathrm{eff}}} / D_{\mathrm{eff}\,0}, \\vec{t} - t_0, \\vec{\phi} - \phi_0 | \\vec{O}, s)
+                    P(\\vec{D_{\mathrm{eff}}} / D_{\mathrm{eff}\,0}, \\vec{t} - t_0,
+                      \\vec{\phi} - \phi_0 | \\vec{O}, s)
             \\times
                     |\\vec{\\rho}|^{-4}
             \equiv
@@ -491,11 +436,13 @@ class TimePhaseSNR(object):
             P(\\vec{\lambda} | \\vec{O}, \\vec{\lambda_{mi}})
             =
                     \\frac{1}{\sqrt{(2\pi)^k |\pmb{\Sigma}|}}
-                    \exp{ \left[ -\\frac{1}{2} \\vec{\Delta\lambda}^T \, \pmb{\Sigma}^{-1} \, \\vec{\Delta\lambda} \\right] }
+                    \exp{ \left[ -\\frac{1}{2} \\vec{\Delta\lambda}^T \,
+                                 \pmb{\Sigma}^{-1} \, \\vec{\Delta\lambda} \\right] }
 
     where :math:`\\vec{\Delta\lambda_i} = \\vec{\lambda} -
     \\vec{\lambda_{\mathrm{m}i}}` and :math:`\pmb{\Sigma}` is diagonal.
-    For simplicity here forward we will set :math:`\pmb{\Sigma} = 1` and will drop the normalization, i.e.,
+    For simplicity here forward we will set :math:`\pmb{\Sigma} = 1` and will
+    drop the normalization, i.e.,
 
     .. math::
 
@@ -507,7 +454,9 @@ class TimePhaseSNR(object):
 
     .. math::
 
-            P(\\vec\lambda|\\vec{O}, \\vec{D_H}, s) \propto \sum_i P(\\vec{\lambda} | \\vec{O}, \\vec{\lambda_{mi}}) \, p(\\vec{\lambda_{mi}})
+            P(\\vec\lambda|\\vec{O}, \\vec{D_H}, s) \propto
+            \sum_i P(\\vec{\lambda} | \\vec{O}, \\vec{\lambda_{mi}}) \,
+            p(\\vec{\lambda_{mi}})
 
     Where by construction :math:`p(\\vec{\lambda_{mi}})` doesn't depend on
     *i* since they were chosen uniform in prior signal probabality. Computing this
@@ -520,7 +469,9 @@ class TimePhaseSNR(object):
 
     .. math::
 
-            \sum_i P(\\vec{\lambda} |\\vec{O}, \\vec{\lambda_{mi}}) \\approx P(\\vec{\lambda} |\\vec{O}, \\vec{\lambda_{m0}}) \\times \sum_{i > 0} \exp{ \left[ -\\frac{1}{2} \\vec{\Delta x_i}^2 \\right] }
+            \sum_i P(\\vec{\lambda} |\\vec{O}, \\vec{\lambda_{mi}}) \\approx
+            P(\\vec{\lambda} |\\vec{O}, \\vec{\lambda_{m0}}) \\times
+            \sum_{i > 0} \exp{ \left[ -\\frac{1}{2} \\vec{\Delta x_i}^2 \\right] }
 
 
     Where :math:`\\vec{\lambda_{m0}}` is the **nearest neighbor** to the
@@ -575,26 +526,42 @@ class TimePhaseSNR(object):
     ):
         """
         Initialize a new class from scratch via explicit computation
-        of the tree data and marginalized probability distributions or by providing
-        these.  **NOTE** generally speaking a user will not initialize
-        one of these from scratch, but instead will read the data from disk using the
-        from_hdf() method below.
+        of the tree data and marginalized probability distributions or by
+        providing these.  **NOTE** generally speaking a user will not
+        initialize one of these from scratch, but instead will read the data
+        from disk using the from_hdf() method below.
 
         transtt, transtp, transpt, transpp, transdd are required.  They
         can be produced by running strike_compute_dtdphideff_cov_matrix.  An
         example is here
 
-        strike_compute_dtdphideff_cov_matrix --psd-xml share/O3/2019-05-09-H1L1V1psd_new.xml.gz --H-snr 5 --L-snr 7.0 --V-snr 2.25
+        strike_compute_dtdphideff_cov_matrix --psd-xml \\
+            share/O3/2019-05-09-H1L1V1psd_new.xml.gz --H-snr 5 --L-snr 7.0 \\
+            --V-snr 2.25
 
-        transtt = {frozenset(['V1', 'H1']): 1721.2939671945821, frozenset(['H1', 'L1']): 4264.931381497161, frozenset(['V1', 'L1']): 1768.5971596859304}
-        transtp = {frozenset(['V1', 'H1']): -1.620591401760186, frozenset(['H1', 'L1']): -3.07346071253937, frozenset(['V1', 'L1']): -1.7020167980031902}
-        transpt = {frozenset(['V1', 'H1']): 0.0, frozenset(['H1', 'L1']): 0.0, frozenset(['V1', 'L1']): 0.0}
-        transpp = {frozenset(['V1', 'H1']): 1.2422379329336048, frozenset(['H1', 'L1']): 2.6540061786001834, frozenset(['V1', 'L1']): 1.2984050700516363}
-        transdd = {frozenset(['V1', 'H1']): 2.0518233866439894, frozenset(['H1', 'L1']): 4.068667356033675, frozenset(['V1', 'L1']): 2.1420642628918447}
+        transtt = {frozenset(['V1', 'H1']): 1721.2939671945821,
+                   frozenset(['H1', 'L1']): 4264.931381497161,
+                   frozenset(['V1', 'L1']): 1768.5971596859304}
+        transtp = {frozenset(['V1', 'H1']): -1.620591401760186,
+                   frozenset(['H1', 'L1']): -3.07346071253937,
+                   frozenset(['V1', 'L1']): -1.7020167980031902}
+        transpt = {frozenset(['V1', 'H1']): 0.0,
+                   frozenset(['H1', 'L1']): 0.0,
+                   frozenset(['V1', 'L1']): 0.0}
+        transpp = {frozenset(['V1', 'H1']): 1.2422379329336048,
+                   frozenset(['H1', 'L1']): 2.6540061786001834,
+                   frozenset(['V1', 'L1']): 1.2984050700516363}
+        transdd = {frozenset(['V1', 'H1']): 2.0518233866439894,
+                   frozenset(['H1', 'L1']): 4.068667356033675,
+                   frozenset(['V1', 'L1']): 2.1420642628918447}
 
         norm is required. An example is:
 
-        norm = {('H1', 'V1'):332.96168414700816, ('H1', 'L1', 'V1'):7.729877009864116, ('L1', 'V1'):313.34679951193306, ('L1',):0.0358423687136922, ('H1', 'L1'):409.06489455239137, ('H1',):0.0358423687136922, ('V1',):0.0358423687136922}
+        norm = {('H1', 'V1'):332.96168414700816,
+                ('H1', 'L1', 'V1'):7.729877009864116,
+                ('L1', 'V1'):313.34679951193306, ('L1',):0.0358423687136922,
+                ('H1', 'L1'):409.06489455239137, ('H1',):0.0358423687136922,
+                ('V1',):0.0358423687136922}
 
         typically a user would make a new inspiral_dt_dphi_pdf.h5 file
         which contains all of these by running:
@@ -617,7 +584,8 @@ class TimePhaseSNR(object):
             [x is None for x in (norm, transtt, transtp, transpt, transpp, transdd)]
         ):
             raise ValueError(
-                "transtt, transtp, transpt, transpp, transdd and norm are required and cannot be None"
+                "transtt, transtp, transpt, transpp, transdd and norm are "
+                "required and cannot be None"
             )
 
         self.norm = norm
@@ -740,11 +708,13 @@ class TimePhaseSNR(object):
 
     @classmethod
     def from_hdf5(
-        cls, fname, other_fnames=[], instruments=("H1", "K1", "L1", "V1"), **kwargs
+        cls, fname, other_fnames=None, instruments=("H1", "K1", "L1", "V1"), **kwargs
     ):
         """
         Initialize one of these from a file instead of computing it from scratch
         """
+        if other_fnames is None:
+            other_fnames = []
         with h5py.File(fname, "r") as f:
             # These *have* to be here
             transtt = dict(
@@ -773,7 +743,8 @@ class TimePhaseSNR(object):
             SNR = dict((k, numpy.array(f["SNR"][k][()])) for k in f["SNR"])
             psd_fname = f["psd"][()]
 
-            # FIXME: Remove back-compatibility once file format is settled to the new one
+            # FIXME: Remove back-compatibility once file format is settled to
+            # the new one
             # To enable back-compatibility
             if "NSIDE" in f:
                 NSIDE = f["NSIDE"][()]
@@ -825,7 +796,8 @@ class TimePhaseSNR(object):
     @property
     def combos(self):
         """
-        return instrument combos for all the instruments internally stored in self.responses
+        return instrument combos for all the instruments internally stored in
+        self.responses
 
         >>> TimePhaseSNR.combos
         (('H1', 'L1'), ('H1', 'L1', 'V1'), ('H1', 'V1'), ('L1', 'V1'))
@@ -890,16 +862,19 @@ class TimePhaseSNR(object):
         ratios transformed by the covariance matrix according to
         the rules provided by slices.
 
-        >>> TimePhaseSNR.dtdphideffpoints({"H1":0, "L1":-.001, "V1":.001}, {"H1":0, "L1":0, "V1":1}, {"H1":1, "L1":3, "V1":4}, TimePhaseSNR.slices)
+        >>> TimePhaseSNR.dtdphideffpoints({"H1":0, "L1":-.001, "V1":.001},
+        ...     {"H1":0, "L1":0, "V1":1}, {"H1":1, "L1":3, "V1":4}, TimePhaseSNR.slices)
         array([[ 1.        ,  0.        , -5.        , -1.        , -2.54647899,
                 -5.        , -2.        , -2.54647899, -5.        ]], dtype=float32)
 
         **NOTE** You must have the same ifos in slices as in the time,
-        phase, deff dictionaries.  The result of self.slices gives slices for all the
+        phase, deff dictionaries.  The result of self.slices gives slices for
+        all the
         instruments stored in self.responses
         """
         # order is dt, dphi and effective distance ratio for each combination
-        # NOTE the instruments argument here really needs to come from calling instrument_pairs()
+        # NOTE the instruments argument here really needs to come from calling
+        # instrument_pairs()
         if hasattr(list(time.values())[0], "__iter__"):
             outlen = len(list(time.values())[0])
         else:
@@ -1018,7 +993,8 @@ class TimePhaseSNR(object):
         for the instruments specified by the input dictionaries.  We also need the
         horizon distance because we convert to effective distance internally.
 
-        >>> TimePhaseSNR({"H1":0, "L1":0.001, "V1":0.001}, {"H1":0., "L1":1., "V1":1.}, {"H1":5., "L1":7., "V1":7.}, {"H1":1., "L1":1., "V1":1.})
+        >>> TimePhaseSNR({"H1":0, "L1":0.001, "V1":0.001}, {"H1":0., "L1":1., "V1":1.},
+        ...              {"H1":5., "L1":7., "V1":7.}, {"H1":1., "L1":1., "V1":1.})
         array([  9.51668418e-14], dtype=float32)
 
         """
@@ -1075,19 +1051,21 @@ class TimePhaseSNR(object):
 
 
 class p_of_instruments_given_horizons(object):
-    """
+    r"""
     The goal of this class is to compute :math:`P(\\vec{O} | \\vec{D_H},
     s)`.  In order to compute it, the SNR is calculated for an ideal signal as a
     function of given sky location and distance and then integrated over the
     extrinsic parameters to figure out the probability that a signal produces an
     above SNR event in each of the :math:`\\vec{O}` detectors.  This
     probability is computed for many possible horizon distance combinations. In
-    other words the probability of having H and L participate in a coinc when H, L,
+    other words the probability of having H and L participate in a coinc when
+    H, L,
     and V are operating is,
 
     .. math::
 
-        P(H, L | D_H, D_L, D_V, s) = \int_\Sigma P(\\rho_{H}, \\rho_{L}, \\rho_{V} | D_H, D_L, D_V, s)
+        P(H, L | D_H, D_L, D_V, s) = \int_\Sigma P(\\rho_{H}, \\rho_{L}, \\rho_{V}
+            | D_H, D_L, D_V, s)
 
     where
 
@@ -1107,33 +1085,29 @@ class p_of_instruments_given_horizons(object):
     :py:class:`TimePhaseSNR`.  We add a random jitter to each SNR according to a
     chi-squared distribution with two degrees of freedom.
 
-    The result of this is stored in a histogram, which means we choose quanta of horizon distances to do the calculation. Since we only care about
+    The result of this is stored in a histogram, which means we choose quanta of
+    horizon distances to do the calculation. Since we only care about
     the ratios of horizon distances in this calculation, the horizon distance for
-    the first detector in alphabetical order are by convention 1.  The ratios of horizon distances for the other detectors are logarithmically spaced between 0.05 and 20.  Below are a couple of example histograms.
+    the first detector in alphabetical order are by convention 1.  The ratios of
+    horizon distances for the other detectors are logarithmically spaced between
+    0.05 and 20.  Below are a couple of example histograms.
 
     **Example: 1D histogram for** :math:`p(H1,L1 | D_H, D_L)`:
 
-    This is a 1x41 array representing the following probabilities:
+    This is a 1x41 array representing the following probabilities::
 
-    +-----------------------------------------------------+------------+----------+-----------------------------------------------------+
-    | :math:`p(H1,L1| D_H = 1, D_L = 0.05)`               | ...        | ...      | :math:`p(H1,L1| D_H = 1, D_L = 19)`                 |
-    +-----------------------------------------------------+------------+----------+-----------------------------------------------------+
+        p(H1,L1| D_H = 1, D_L = 0.05)  ...  p(H1,L1| D_H = 1, D_L = 19)
 
     Note, linear interpolation is used over the bins
 
     **Example 2D histogram for** :math:`p(H1,L1,V1 | D_H, D_L, D_V)`:
 
-    This is a 41x41 array representing the following probabilities:
+    This is a 41x41 array representing the following probabilities::
 
-    +-----------------------------------------------------+------------+----------+-----------------------------------------------------+
-    | :math:`p(H1,L1,V1| D_H = 1, D_L = 0.05, D_V= 0.05)` | ...        | ...      | :math:`p(H1,L1,V1| D_H = 1, D_L = 19, D_V= 0.05)`   |
-    +-----------------------------------------------------+------------+----------+-----------------------------------------------------+
-    | :math:`p(H1,L1,V1| D_H = 1, D_L = 0.05, D_V= 0.06)` | ...        | ...      | :math:`p(H1,L1,V1| D_H = 1, D_L = 19, D_V= 0.06)`   |
-    +-----------------------------------------------------+------------+----------+-----------------------------------------------------+
-    | ...                                                 | ...        | ...      | ...                                                 |
-    +-----------------------------------------------------+------------+----------+-----------------------------------------------------+
-    | :math:`p(H1,L1,V1| D_H = 1, D_L = 0.05, D_V= 19)`   | ...        | ...      | :math:`p(H1,L1,V1| D_H = 1, D_L = 19, D_V= 19)`     |
-    +-----------------------------------------------------+------------+----------+-----------------------------------------------------+
+        p(H1,L1,V1| D_H=1, D_L=0.05, D_V=0.05) ... p(H1,L1,V1| D_H=1, D_L=19, D_V=0.05)
+        p(H1,L1,V1| D_H=1, D_L=0.05, D_V=0.06) ... p(H1,L1,V1| D_H=1, D_L=19, D_V=0.06)
+        ...                                     ... ...
+        p(H1,L1,V1| D_H=1, D_L=0.05, D_V=19)   ... p(H1,L1,V1| D_H=1, D_L=19, D_V=19)
 
     Note, linear interpolation is used over the bins
     """
@@ -1161,7 +1135,8 @@ class p_of_instruments_given_horizons(object):
         interpolation.
 
         NOTE! This is a very slow class to initialize from scratch in
-        normal circumstances you would use the from_hdf5() method to load precomputed
+        normal circumstances you would use the from_hdf5() method to load
+        precomputed
         values.
         """
         # The instruments that are being considered for this calculation
@@ -1173,7 +1148,8 @@ class p_of_instruments_given_horizons(object):
         # The number of bins in the histogram of horizond distance ratios.
         self.nbins = nbins
 
-        # Set the stop bin number and make sure that start/stop bin numbers are the multiple of nbins
+        # Set the stop bin number and make sure that start/stop bin numbers are
+        # the multiple of nbins
         if bin_stop is not None and bin_stop % self.nbins:
             raise ValueError(
                 "stop bin indexd must be multiple of nbins=%d" % self.nbins
@@ -1224,7 +1200,7 @@ class p_of_instruments_given_horizons(object):
             # not difficult to store or use.
             self.histograms = {}
             bins = []
-            for i in range(len(self.instruments) - 1):
+            for _ in range(len(self.instruments) - 1):
                 # There are N-1 possible horizon distance ratio combinations
                 bins.append(rate.LogarithmicBins(self.hmin, self.hmax, self.nbins))
             for combo in combos:
@@ -1246,9 +1222,10 @@ class p_of_instruments_given_horizons(object):
             # dictionary of effective distances keyed by IFO for
             # the sky grid produced here assuming a physical
             # distance of 1 (thus deff is strictly >= 1).
-            _, _, deff = TimePhaseSNR.tile(NSIDE=8, NANGLE=17)
+            _, _, deff = TimePhaseSNR.tile(NSIDE=8, n_inc_angle=17, n_pol_angle=17)
 
-            # Figure out the min and max effective distances to help with the integration over physical distance
+            # Figure out the min and max effective distances to help with the
+            # integration over physical distance
             alldeff = []
             for v in deff.values():
                 alldeff.extend(v)
@@ -1355,7 +1332,8 @@ class p_of_instruments_given_horizons(object):
                             must_be_above = snrs_above_thresh[ifo].copy()
                         else:
                             must_be_above &= snrs_above_thresh[ifo]
-                    # The ones above thresh must be accompanied with the compliment to this combo being below thresh
+                    # The ones above thresh must be accompanied with the compliment
+                    # to this combo being below thresh
                     for ifo in set(self.instruments) - set(combo):
                         must_be_above &= snrs_below_thresh[ifo]
                     # sum up the prob
@@ -1364,7 +1342,8 @@ class p_of_instruments_given_horizons(object):
                     self.histograms[combo][horizontuple] += count
                     total += count
                 if bin_stop is None:
-                    # normalize the result so that the sum at this horizon ratio is one over all the combinations
+                    # normalize the result so that the sum at this horizon ratio is
+                    # one over all the combinations
                     for j in self.histograms:
                         self.histograms[j][horizontuple] /= total
         self.mkinterp()
@@ -1381,13 +1360,27 @@ class p_of_instruments_given_horizons(object):
         """
         Calculate the probability of getting a trigger in instruments
         given the horizon distances.  NOTE! this should never be called directly.
-        Always use the PFactor class P_of_ifos_given_tref in likelihood_ratio.py in order to deal with different
+        Always use the PFactor class P_of_ifos_given_tref in likelihood_ratio.py in
+        order to deal with different
         possibilities for min_instruments (i.e., running an analysis with singles
         enabled or not)
         """
-        H = [horizon_distances[k] for k in sorted(horizon_distances)]
+        nonpositive_horizon = []
+        valid_horizon = []
+        for k in sorted(horizon_distances):
+            if horizon_distances[k] <= 0:
+                nonpositive_horizon += [(k, horizon_distances[k])]
+            else:
+                valid_horizon += [horizon_distances[k]]
+        if nonpositive_horizon:
+            raise ValueError(
+                "Horizon distances must be positive, got: %s" % nonpositive_horizon
+            )
         return self.interps[tuple(sorted(instruments))](
-            *[min(max(h / H[0], self.first_center), self.last_center) for h in H[1:]]
+            *[
+                min(max(h / valid_horizon[0], self.first_center), self.last_center)
+                for h in valid_horizon[1:]
+            ]
         )
 
     def to_hdf5(self, fname):
@@ -1409,10 +1402,12 @@ class p_of_instruments_given_horizons(object):
                 )
 
     @staticmethod
-    def from_hdf5(fname, other_fnames=[], **kwargs):
+    def from_hdf5(fname, other_fnames=None, **kwargs):
         """
         Read data from a file so that you don't have to remake it from scratch
         """
+        if other_fnames is None:
+            other_fnames = []
         with h5py.File(fname, "r") as f:
             grp = f["gstlal_p_of_instruments"]
             snr_thresh = grp.attrs["snr_thresh"]
@@ -1420,13 +1415,11 @@ class p_of_instruments_given_horizons(object):
             hmax = grp.attrs["hmax"]
             nbins = int(grp.attrs["nbins"])
             instruments_attr = grp.attrs["instruments"]
-            if isinstance(instruments_attr, bytes):
-                instruments_attr = instruments_attr.decode("utf-8")
             instruments = tuple(sorted(instruments_attr.split(",")))
             histograms = {}
             bins = []
             combos = instrument_combos(instruments, min_instruments=1)
-            for i in range(len(instruments) - 1):
+            for _ in range(len(instruments) - 1):
                 bins.append(rate.LogarithmicBins(hmin, hmax, nbins))
             for combo in combos:
                 histograms[combo] = rate.BinnedArray(rate.NDBins(bins))
@@ -1455,202 +1448,3 @@ class p_of_instruments_given_horizons(object):
             histograms=histograms,
             **kwargs,
         )
-
-
-#
-# =============================================================================
-#
-#          NOTE OLD CODE!
-#   Helper class to wrap dt, dphi, deff ratio PDF and P(Ifos | Horizons)
-#
-# =============================================================================
-#
-
-
-class InspiralExtrinsics(object):
-    """
-    Helper class to use preinitialized data for the extrinsic parameter
-    calculation. Presently only H,L,V is supported. K could be added by making new
-    data files with :py:class:`TimePhaseSNR` and :py:class:`p_of_instruments_given_horizons`.
-
-    This class is used to compute p_of_instruments_given_horizons
-    and the probability of getting time phase and snrs from
-    a given instrument combination.  The argument min_instruments will be
-    used to normalize the p_of_instruments_given_horizons to set the probability of
-    a combination with fewer than min_instruments to be 0.
-
-    >>> IE = InspiralExtrinsics()
-    >>> IE.p_of_instruments_given_horizons(("H1","L1"), {"H1":200, "L1":200})
-    0.36681567679586446
-    >>> IE.p_of_instruments_given_horizons(("H1","L1"), {"H1":20, "L1":200})
-    0.0021601523270060085
-    >>> IE.p_of_instruments_given_horizons(("H1","L1"), {"H1":200, "L1":200, "V1":200})
-    0.14534898937680402
-
-    >>> IE.p_of_instruments_given_horizons(("H1","L1"), {"H1":200, "L1":200, "V1":200}) + IE.p_of_instruments_given_horizons(("H1","V1"), {"H1":200, "L1":200, "V1":200}) + IE.p_of_instruments_given_horizons(("L1","V1"), {"H1":200, "L1":200, "V1":200}) + IE.p_of_instruments_given_horizons(("H1","L1","V1"), {"H1":200, "L1":200, "V1":200})
-    1.0
-
-    >>> IE.time_phase_snr({"H1":0.001, "L1":0.0, "V1":0.004}, {"H1":1.3, "L1":4.6, "V1":5.3}, {"H1":20, "L1":20, "V1":4}, {"H1":200, "L1":200, "V1":50})
-    array([  1.01240596e-06], dtype=float32)
-    >>> IE.time_phase_snr({"H1":0.001, "L1":0.0, "V1":0.004}, {"H1":1.3, "L1":1.6, "V1":5.3}, {"H1":20, "L1":20, "V1":4}, {"H1":200, "L1":200, "V1":50})
-    array([  1.47201028e-15], dtype=float32)
-
-    The total probability would be the product, e.g.,
-
-    >>> IE.time_phase_snr({"H1":0.001, "L1":0.0, "V1":0.004}, {"H1":1.3, "L1":4.6, "V1":5.3}, {"H1":20, "L1":20, "V1":8}, {"H1":200, "L1":200, "V1":200}) * IE.p_of_instruments_given_horizons(("H1","L1","V1"), {"H1":200, "L1":200, "V1":200})
-    array([  2.00510986e-08], dtype=float32)
-
-    See the following for more details:
-
-    * :py:class:`TimePhaseSNR`
-    * :py:class:`p_of_instruments_given_horizons`
-    """
-
-    # Default class vars
-    p_of_ifos = {}
-    time_phase_snr = None
-
-    def __init__(
-        self, instruments=("H1", "K1", "L1", "V1"), min_instruments=1, filename=None
-    ):
-        # Load class data products if not already loaded
-        self._setup_class_data()
-
-        #
-        # NOTE every instance will repeat this min_instruments
-        # normalization.  Therefore different min_instruments are not
-        # supported in the same process. You will get incorrect
-        # results.
-        #
-        self.min_instruments = min_instruments
-        # remove combinations less than min instruments and renormalize
-        for pofI in self.p_of_ifos.values():
-            total = numpy.zeros(list(pofI.histograms.values())[0].array.shape)
-            for combo in list(pofI.histograms.keys()):
-                if len(combo) < self.min_instruments:
-                    del pofI.histograms[combo]
-                else:
-                    total += pofI.histograms[combo].array
-            for combo in pofI.histograms:
-                pofI.histograms[combo].array /= total
-            pofI.mkinterp()
-
-        # load time phase snr if not already available
-        self.load_time_phase_snr(filename, instruments=instruments)
-
-    @classmethod
-    def _data_available(cls) -> bool:
-        """Check if the data is available"""
-        return list(sorted(cls.p_of_ifos.keys())) == list(
-            sorted(
-                [
-                    "HKLV",
-                    "HLV",
-                    "HKV",
-                    "HKL",
-                    "KLV",
-                    "HL",
-                    "HV",
-                    "LV",
-                    "HK",
-                    "KL",
-                    "KV",
-                ]
-            )
-        )
-
-    @classmethod
-    def _setup_class_data(cls):
-        """This method sets the values of the class variables,
-        including p_of_ifos. This is done to avoid reading data
-        on import while still achieving the desired caching behavior.
-        """
-        # Only setup the data once per process
-        if not cls._data_available():
-
-            # Check data available before loading
-            if not data.is_data_available():
-                warnings.warn(
-                    "Cannot setup InspiralExtrinsics class data: data is not available"
-                )
-                return
-
-            # HKLV
-            cls.p_of_ifos[IfoCombo.HKLV] = p_of_instruments_given_horizons.from_hdf5(
-                data.get_data_file_path(data.FILE_H1K1L1V1_P_INST_G_H_D)
-            )
-
-            # HLV
-            cls.p_of_ifos[IfoCombo.HLV] = p_of_instruments_given_horizons.from_hdf5(
-                data.get_data_file_path(data.FILE_H1L1V1_P_INST_G_H_D)
-            )
-
-            # HKV
-            cls.p_of_ifos[IfoCombo.HKV] = p_of_instruments_given_horizons.from_hdf5(
-                data.get_data_file_path(data.FILE_H1K1V1_P_INST_G_H_D)
-            )
-
-            # HKL
-            cls.p_of_ifos[IfoCombo.HKL] = p_of_instruments_given_horizons.from_hdf5(
-                data.get_data_file_path(data.FILE_H1K1L1_P_INST_G_H_D)
-            )
-
-            # KLV
-            cls.p_of_ifos[IfoCombo.KLV] = p_of_instruments_given_horizons.from_hdf5(
-                data.get_data_file_path(data.FILE_K1L1V1_P_INST_G_H_D)
-            )
-
-            # HL
-            cls.p_of_ifos[IfoCombo.HL] = p_of_instruments_given_horizons.from_hdf5(
-                data.get_data_file_path(data.FILE_H1L1_P_INST_G_H_D)
-            )
-
-            # HV
-            cls.p_of_ifos[IfoCombo.HV] = p_of_instruments_given_horizons.from_hdf5(
-                data.get_data_file_path(data.FILE_H1V1_P_INST_G_H_D)
-            )
-
-            # LV
-            cls.p_of_ifos[IfoCombo.LV] = p_of_instruments_given_horizons.from_hdf5(
-                data.get_data_file_path(data.FILE_L1V1_P_INST_G_H_D)
-            )
-
-            # HK
-            cls.p_of_ifos[IfoCombo.HK] = p_of_instruments_given_horizons.from_hdf5(
-                data.get_data_file_path(data.FILE_H1K1_P_INST_G_H_D)
-            )
-
-            # KL
-            cls.p_of_ifos[IfoCombo.KL] = p_of_instruments_given_horizons.from_hdf5(
-                data.get_data_file_path(data.FILE_K1L1_P_INST_G_H_D)
-            )
-
-            # KV
-            cls.p_of_ifos[IfoCombo.KV] = p_of_instruments_given_horizons.from_hdf5(
-                data.get_data_file_path(data.FILE_K1V1_P_INST_G_H_D)
-            )
-
-    def p_of_instruments_given_horizons(self, instruments, horizons):
-        horizons = dict((k, v) for k, v in horizons.items() if v != 0)
-        # if only one instrument is on the probability is 1.0
-        if set(horizons) & set(instruments) != set(instruments):
-            raise ValueError(
-                "A trigger exists for a detector with zero horizon distance"
-            )
-        if len(horizons) == 1:
-            return 1.0
-        on_ifos = tuple(sorted(horizons.keys()))
-        return self.p_of_ifos[on_ifos](instruments, horizons)
-
-    @classmethod
-    def load_time_phase_snr(cls, filename=None, instruments=("H1", "K1", "L1", "V1")):
-        if not cls.time_phase_snr:
-            if filename is not None:
-                cls.time_phase_snr = TimePhaseSNR.from_hdf5(
-                    filename, instruments=instruments
-                )
-            else:
-                cls.time_phase_snr = TimePhaseSNR.from_hdf5(
-                    os.path.join(data.get_data_root_path(), "inspiral_dtdphi_pdf.h5"),
-                    instruments=instruments,
-                )

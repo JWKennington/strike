@@ -5,7 +5,7 @@ include:
     inputs:
       requirements: ".[lint]"
   - component: git.ligo.org/computing/gitlab/components/python/dependency-scanning@1
-#  - component: git.ligo.org/computing/gitlab/components/python/type-checking@1
+  - component: git.ligo.org/computing/gitlab/components/python/type-checking@1
   - component: git.ligo.org/computing/gitlab/components/python/test@1
     inputs:
       install_extra: test
@@ -14,19 +14,34 @@ include:
         - "3.10"
         - "3.11"
         - "3.12"
+  # - component: git.ligo.org/computing/gitlab/components/mkdocs/build@1
+  #   inputs:
+  #     project_dir: "."
+  #     requirements: ".[docs]"
+  # - component: git.ligo.org/computing/gitlab/components/mkdocs/pages@1
+  #   inputs:
+  #     pages_when: "default"
 
 # Stub in case we need to install system dependencies separately
 python_test:
   before_script:
     - echo "Configuring data path"
-    - |
-      pip install .
-      strike-config set --path $CI_PROJECT_DIR/data --setup
+    - pip3 install ".[dev]"
+    - strike-config set --path "${CI_PROJECT_DIR}/data" --setup
 
 flake8-code_quality:
-  image: python:3.12
+  image: python:3.10
   before_script:
     - echo "Manually installing pip dependencies"
-    - |
-      pip install lalsuite
+    - pip3 install lalsuite
 
+check_makefile:
+  image: python:3.10
+  stage: test
+  before_script:
+    - apt-get update
+    - apt-get install make
+    - pip3 install ".[dev]"
+    - strike-config set --path "${CI_PROJECT_DIR}/data" --setup
+  script:
+    - make all

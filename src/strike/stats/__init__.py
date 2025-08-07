@@ -46,9 +46,12 @@ def logiv(v, z):
     # from Abramowitz and Stegun (9.7.1), if mu = 4 v^2, then for large
     # z:
     #
-    # Iv(z) ~= exp(z) / (\sqrt(2 pi z)) { 1 - (mu - 1)/(8 z) + (mu - 1)(mu - 9) / (2! (8 z)^2) - (mu - 1)(mu - 9)(mu - 25) / (3! (8 z)^3) ... }
-    # Iv(z) ~= exp(z) / (\sqrt(2 pi z)) { 1 + (mu - 1)/(8 z) [-1 + (mu - 9) / (2 (8 z)) [1 - (mu - 25) / (3 (8 z)) ... ]]}
-    # log Iv(z) ~= z - .5 log(2 pi) log z + log1p((mu - 1)/(8 z) (-1 + (mu - 9)/(16 z) (1 - (mu - 25)/(24 z) ... )))
+    # Iv(z) ~= exp(z) / (\sqrt(2 pi z)) { 1 - (mu - 1)/(8 z) + (mu - 1)(mu - 9) /
+    # (2! (8 z)^2) - (mu - 1)(mu - 9)(mu - 25) / (3! (8 z)^3) ... }
+    # Iv(z) ~= exp(z) / (\sqrt(2 pi z)) { 1 + (mu - 1)/(8 z) [-1 + (mu - 9) /
+    # (2 (8 z)) [1 - (mu - 25) / (3 (8 z)) ... ]]}
+    # log Iv(z) ~= z - .5 log(2 pi) log z + log1p((mu - 1)/(8 z) (-1 + (mu - 9)/
+    # (16 z) (1 - (mu - 25)/(24 z) ... )))
 
     with numpy.errstate(divide="ignore"):
         a = numpy.log(ive(v, z))
@@ -70,17 +73,17 @@ def logiv(v, z):
 
 
 # See: http://en.wikipedia.org/wiki/Noncentral_chi-squared_distribution
-def ncx2logpdf(x, k, l):
+def ncx2logpdf(x, k, lam):
     return (
         -math.log(2.0)
-        - (x + l) / 2.0
-        + (k / 4.0 - 0.5) * (numpy.log(x) - numpy.log(l))
-        + logiv(k / 2.0 - 1.0, numpy.sqrt(l) * numpy.sqrt(x))
+        - (x + lam) / 2.0
+        + (k / 4.0 - 0.5) * (numpy.log(x) - numpy.log(lam))
+        + logiv(k / 2.0 - 1.0, numpy.sqrt(lam) * numpy.sqrt(x))
     )
 
 
-def ncx2pdf(x, k, l):
-    return numpy.exp(ncx2logpdf(x, k, l))
+def ncx2pdf(x, k, lam):
+    return numpy.exp(ncx2logpdf(x, k, lam))
 
 
 #
@@ -118,10 +121,10 @@ def assert_ln_probability(f):
 
 @assert_probability
 @numpy.vectorize
-def poisson_p_not_0(l):
+def poisson_p_not_0(lam):
     """
-    Return the probability that a Poisson process with a mean rate of l
-    yields a non-zero count.  = 1 - exp(-l), but computed in a way that
+    Return the probability that a Poisson process with a mean rate of lam
+    yields a non-zero count.  = 1 - exp(-lam), but computed in a way that
     avoids loss of precision and over-/underflows.
 
     Example:
@@ -135,20 +138,20 @@ def poisson_p_not_0(l):
     >>> print(poisson_p_not_0(0))
     0.0
     """
-    assert l >= 0.0
+    assert lam >= 0.0
 
-    # need -l everywhere.  also make sure we haven't been passed an
+    # need -lam everywhere.  also make sure we haven't been passed an
     # integer as that will mess up the arithmetic in the Taylor
     # expansion below
 
-    l = -float(l)
+    lam = -float(lam)
 
     #
     # result is closer to 1 than to 0.  use direct evaluation.
     #
 
-    if l < -0.69314718055994529:
-        return 1.0 - math.exp(l)
+    if lam < -0.69314718055994529:
+        return 1.0 - math.exp(lam)
 
     #
     # result is closer to 0 than to 1.  use Taylor expansion for exp()
@@ -158,11 +161,11 @@ def poisson_p_not_0(l):
     # 1 - exp x = -(x + x^2/2! + x^3/3! + ...)
     #
 
-    s = [l]
-    term = l
-    threshold = -1e-20 * l
+    s = [lam]
+    term = lam
+    threshold = -1e-20 * lam
     for n in itertools.count(2):
-        term *= l / n
+        term *= lam / n
         s.append(term)
         if abs(term) <= threshold:
             # smallest term was added last, want to compute sum
@@ -177,25 +180,25 @@ def poisson_p_not_0(l):
 
 
 @assert_probability
-def poisson_p_0(l):
+def poisson_p_0(lam):
     """
-    Return the probability that a Poisson process with a mean rate of l
-    yields a zero count.  = exp(-l), but with a sanity check that l is
+    Return the probability that a Poisson process with a mean rate of lam
+    yields a zero count.  = exp(-lam), but with a sanity check that lam is
     non-negative.
     """
-    assert l >= 0.0
-    return numpy.exp(-l)
+    assert lam >= 0.0
+    return numpy.exp(-lam)
 
 
 @assert_ln_probability
-def poisson_ln_p_0(l):
+def poisson_ln_p_0(lam):
     """
     Return the natural logarithm of the probability that a Poisson
-    process with a mean rate of l yields a zero count.  = -l, but with
-    a sanity check that l is non-negative.
+    process with a mean rate of lam yields a zero count.  = -lam, but with
+    a sanity check that lam is non-negative.
     """
-    assert l >= 0.0
-    return -l
+    assert lam >= 0.0
+    return -lam
 
 
 #
