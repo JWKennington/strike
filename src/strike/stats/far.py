@@ -28,6 +28,7 @@ import multiprocessing
 import random
 import sys
 import time
+from functools import partial
 
 import numpy
 import scipy
@@ -108,10 +109,12 @@ class RankingStatPDF(object):
         pass
 
     @staticmethod
-    def density_estimate(lnpdf, name, kernel=rate.gaussian_window(4.0)):
+    def density_estimate(lnpdf, name, kernel=None):
         """
         For internal use only.
         """
+        if kernel is None:
+            kernel = rate.gaussian_window(4.0)
         assert not numpy.isnan(
             lnpdf.array
         ).any(), f"{name} log likelihood ratio PDF contain NaNs"
@@ -148,14 +151,6 @@ class RankingStatPDF(object):
         verbose=False,
     ):
         #
-        # bailout out used by .from_xml() class method to get an
-        # uninitialized instance
-        #
-
-        if rankingstat is None:
-            return
-
-        #
         # initialize binnings
         #
 
@@ -168,14 +163,23 @@ class RankingStatPDF(object):
         self.zero_lag_lr_lnpdf = rate.BinnedLnPDF(
             rate.NDBins((rate.ATanBins(0.0, 110.0, 6000),))
         )
+
+        #
+        # bailout out used by .from_xml() class method to get an
+        # uninitialized instance
+        #
+
+        if rankingstat is None:
+            return
+
         self.segments = segmentsUtils.vote(
             rankingstat.segmentlists.values(), rankingstat.min_instruments
         )
         self.instruments = rankingstat.instruments
         if rankingstat.template_ids is None:
             raise ValueError(
-                "cannot be initialized from a RankingStat that is not for a\
-                specific set of templates"
+                "cannot be initialized from a RankingStat that is not for a "
+                "specific set of templates"
             )
         self.template_ids = rankingstat.template_ids
 
@@ -203,18 +207,20 @@ class RankingStatPDF(object):
         assert nthreads >= 1
         if nthreads > 1:
             threads = []
-            for i in range(nthreads):
+            for _ in range(nthreads):
                 assert nsamples // nthreads >= 1
                 q = multiprocessing.SimpleQueue()
+                n_samples_thread = nsamples // nthreads
                 p = multiprocessing.Process(
-                    target=lambda: self.binned_log_likelihood_ratio_rates_from_samples_wrapper(  # noqa : E501
+                    target=partial(
+                        self.binned_log_likelihood_ratio_rates_from_samples_wrapper,
                         q,
                         self.signal_lr_lnpdf,
                         self.noise_lr_lnpdf,
                         rankingstat.ln_lr_samples(
                             rankingstat.random_params_gen(), signal_noise_pdfs
                         ),
-                        nsamples=nsamples // nthreads,
+                        n_samples_thread,
                     )
                 )
                 p.start()
@@ -326,12 +332,12 @@ class RankingStatPDF(object):
                     zerolag_stats[zerolag_key], fapfar, is_open_box=is_open_box
                 )
                 figs_dict[plotname] = fig
-            if verbose:
-                print(f"Generating {plotname} ...")
-            if save:
-                fig.savefig(plotname)
                 if verbose:
-                    print(f"Saving {plotname} ...")
+                    print(f"Generating {plotname} ...")
+                if save:
+                    fig.savefig(plotname)
+                    if verbose:
+                        print(f"Saving {plotname} ...")
         return figs_dict
 
     def collect_zero_lag_rates(self, database):
@@ -342,14 +348,14 @@ class RankingStatPDF(object):
         for event in database.get_events():
             ln_likelihood_ratio = event["event"]["likelihood"]
             template_id = event["trigger"][0]["_filter_id"]
-            assert (
-                ln_likelihood_ratio is not None
-            ), "null likelihood ratio encountered.  probably coincs have not\
-            been ranked"
+            assert ln_likelihood_ratio is not None, (
+                "null likelihood ratio encountered.  "
+                "probably coincs have not been ranked"
+            )
             if template_id not in self.template_ids:
                 raise ValueError(
-                    "zero-lag candidate encountered with template ID not for\
-                    this RankingStatPDF"
+                    "zero-lag candidate encountered with template ID not for this "
+                    "RankingStatPDF"
                 )
             self.zero_lag_lr_lnpdf.count[ln_likelihood_ratio,] += 1.0
         self.zero_lag_lr_lnpdf.normalize()
@@ -383,9 +389,10 @@ class RankingStatPDF(object):
         return self
 
     def ready_for_extinction(self):
-        # ensure we have sufficient zerolag and noise samples before attempting the extinction curve fit
-        # none of the checks below should evaluate to True even with a small amount of zerolag and noise
-        # samples. They should only evaluate to True at the start of an online analysis
+        # ensure we have sufficient zerolag and noise samples before attempting
+        # the extinction curve fit. none of the checks below should evaluate to
+        # True even with a small amount of zerolag and noise samples. They should
+        # only evaluate to True at the start of an online analysis
         bg = self.noise_lr_lnpdf.copy().array
         fg = self.zero_lag_lr_lnpdf.copy().array
         bg[:10] = 0.0
@@ -419,7 +426,8 @@ class RankingStatPDF(object):
         bg = self.noise_lr_lnpdf.array
         fg = self.zero_lag_lr_lnpdf.array
 
-        # zero out the beginning bins of each because they are notoriously bad and should just be ignored
+        # zero out the beginning bins of each because they are notoriously
+        # bad and should just be ignored
         bg[:10] = 0.0
         fg[:10] = 0.0
 
@@ -518,7 +526,8 @@ class RankingStatPDF(object):
                 ligolw_array.get_array(xml, "template_ids").array
             )
         except ValueError:
-            # for backward compatibility with old file format with template_ids stored as a single string
+            # for backward compatibility with old file format with
+            # template_ids stored as a single string
             self.template_ids = numpy.sort(
                 list(
                     frozenset(
@@ -587,7 +596,9 @@ class RankingStatPDF(object):
             url, verbose=verbose, contenthandler=cls.LIGOLWContentHandler
         )
         if gstlal:
-            out = cls.from_xml(xmldoc, "gstlal_inspiral_likelihood", "gstlal_inspiral_rankingstatpdf")
+            out = cls.from_xml(
+                xmldoc, "gstlal_inspiral_likelihood", "gstlal_inspiral_rankingstatpdf"
+            )
         else:
             out = cls.from_xml(xmldoc, LIGOLW_BASE_NAME)
         xmldoc.unlink()
@@ -700,13 +711,19 @@ class FAPFAR(object):
             (0.0 <= ccdf) & (ccdf <= 1.0)
         ).all(), "log likelihood ratio CCDF failed to be normalized"
 
-        # build interpolator.
-        self.ccdf_interpolator = interpolate.interp1d(ranks, ccdf)
-
         # record min and max ranks so we know which end of the ccdf
         # to use when we're out of bounds
         self.minrank = ranks[0]
         self.maxrank = ranks[-1]
+
+        # build interpolator.
+        self.ccdf_interpolator = interpolate.interp1d(ranks, ccdf)
+        self.rank_from_far_interpolator = interpolate.interp1d(
+            numpy.log(self.far_from_rank(ranks)),
+            ranks,
+            bounds_error=False,
+            fill_value=(self.maxrank, self.minrank),
+        )
 
     @gstlalstats.assert_probability
     def ccdf_from_rank(self, rank):
@@ -719,31 +736,33 @@ class FAPFAR(object):
             self.ccdf_from_rank(rank), self.count_above_threshold
         )
 
-    def rank_from_fap(self, p, tolerance=1e-6):
-        """
-        Inverts .fap_from_rank().  This function is sensitive to
-        numerical noise for probabilities that are close to 1.  The
-        tolerance sets the absolute error of the result.
-        """
-        assert 0.0 <= p <= 1.0, f"p ({p:g}) is not a valid probability"
-        lo, hi = self.minrank, self.maxrank
-        while hi - lo > tolerance:
-            mid = (hi + lo) / 2.0
-            mid_fap = self.fap_from_rank(mid)
-            if p > mid_fap:
-                # desired rank is below the middle
-                hi = mid
-            elif p < mid_fap:
-                # desired rank is above the middle
-                lo = mid
-            else:
-                # jackpot
-                return mid
-        return (hi + lo) / 2.0
+    # FIXME : this is not working as expected. We will revisit this when this
+    # needs to be used.
+    # def rank_from_fap(self, p, tolerance=1e-6):
+    #     """
+    #     Inverts .fap_from_rank().  This function is sensitive to
+    #     numerical noise for probabilities that are close to 1.  The
+    #     tolerance sets the absolute error of the result.
+    #     """
+    #     assert 0.0 <= p <= 1.0, f"p ({p:g}) is not a valid probability"
+    #     lo, hi = self.minrank, self.maxrank
+    #     while hi - lo > tolerance:
+    #         mid = (hi + lo) / 2.0
+    #         mid_fap = self.fap_from_rank(mid)
+    #         if p > mid_fap:
+    #             # desired rank is below the middle
+    #             hi = mid
+    #         elif p < mid_fap:
+    #             # desired rank is above the middle
+    #             lo = mid
+    #         else:
+    #             # jackpot
+    #             return mid
+    #     return (hi + lo) / 2.0
 
-    rank_from_fap.__get__ = numpy.vectorize(
-        rank_from_fap, otypes=(numpy.float64,), excluded=(0, 2, "self", "tolerance")
-    )
+    # rank_from_fap.__get__ = numpy.vectorize(  # type: ignore[method-assign]
+    #     rank_from_fap, otypes=(numpy.float64,), excluded=(0, 2, "self", "tolerance")
+    # )
 
     def far_from_rank(self, rank):
         # implements equation (B4) of Phys. Rev. D 88, 024025.
@@ -754,29 +773,13 @@ class FAPFAR(object):
         log_tdp = numpy.log1p(-self.ccdf_from_rank(rank))
         return self.count_above_threshold * -log_tdp / self.livetime
 
-    def rank_from_far(self, rate, tolerance=1e-6):
+    def rank_from_far(self, rate):
         """
-        Inverts .far_from_rank() using a bisection search.  The
-        tolerance sets the absolute error of the result.
+        Inverts .far_from_rank() using a 1d interpolater
         """
-        lo, hi = self.minrank, self.maxrank
-        while hi - lo > tolerance:
-            mid = (hi + lo) / 2.0
-            mid_far = self.far_from_rank(mid)
-            if rate > mid_far:
-                # desired rank is below the middle
-                hi = mid
-            elif rate < mid_far:
-                # desired rank is above the middle
-                lo = mid
-            else:
-                # jackpot
-                return mid
-        return (hi + lo) / 2.0
-
-    rank_from_far.__get__ = numpy.vectorize(
-        rank_from_far, otypes=(numpy.float64,), excluded=(0, 2, "self", "tolerance")
-    )
+        return numpy.clip(
+            self.rank_from_far_interpolator(numpy.log(rate)), self.minrank, self.maxrank
+        )
 
     def assign_fapfars(self, connection):
         # NOTE : This is not used at that moment. We might revisit this in terms
@@ -842,7 +845,7 @@ def marginalize_pdf_urls(
     one or more files is missing the required component.
     """
     data = None
-    for n, url in enumerate(urls, start=1):
+    for _, url in enumerate(urls, start=1):
         #
         # load input document andextract PDF objects compute weighted sum of
         # ranking data PDFs

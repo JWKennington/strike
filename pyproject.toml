@@ -21,13 +21,16 @@ dependencies = [
     "igwn-ligolw",
     "scipy",
     "tqdm",
+    "healpy",
 ]
 requires-python = ">=3.9"
 authors = [
     { name="Leo Tsukada", email="leo.tsukada@ligo.org" },
+    { name = "Chad Hanna", email = "crh184@psu.edu" },
+    { name = "Yun-Jing Huang", email = "yzh5436@psu.edu" },
 ]
 
-description = "A module to use statistical evaluation for GW triggers"
+description = "A module to use statistical evaluation for gravitational-wave triggers"
 readme = "README.md"
 license = { text = "MPL-2.0" }
 classifiers = [
@@ -47,13 +50,17 @@ strike-config = "strike.bin.config_pkgdata:main"
 
 [project.optional-dependencies]
 test = [
+    "numpy",
     "pytest",
     "pytest-cov",
+    "pytest-markdown-docs",
 ]
 docs = [
     "mkdocs",
     "mkdocstrings",
     "mkdocstrings-python",
+    "mkdocs-material",
+    "pymdown-extensions",
 ]
 lint = [
     "black",
@@ -66,6 +73,8 @@ lint = [
     "flake8-logging-format",
     "flake8-pyproject",
     "isort",
+    "mypy",
+    "mypy-extensions",
 ]
 dev = [
     "strike[docs]",
@@ -86,28 +95,72 @@ source = [
 ]
 
 [tool.coverage.report]
-omit = ["_version.py", "tests/*", "examples/*", "setup.py", "*/__init__.py"]
+# print report with one decimal point
+precision = 1
+show_missing = true
+omit = [
+    "_version.py",
+	"tests/*",
+	"examples/*",
+	"*/__init__.py",
+	"*/strike/stats/rate.py",
+	"*/strike/stats/snglcoinc.py",
+]
 
 [tool.isort]
 profile = "black"
+skip_glob = [
+    "docs/*",
+    "build/*",
+    "dist/*",
+    "examples/*",
+    "tests/*",
+    "*/__init__.py",
+]
+
+[tool.black]
+force-exclude = "src/strike/_version.py"
+
+[tool.mypy]
+ignore_missing_imports = true
+exclude = [
+    "build",
+    "docs",
+    ".*/strike/stats/rate\\.py",
+    ".*/strike/stats/snglcoinc\\.py",
+]
 
 [tool.pytest.ini_options]
-addopts = "-p no:warnings --cov=strike"
+addopts = "-p no:warnings --cov=strike --cov-report=term-missing"
+norecursedirs = ["build", "dist"]
 
 [tool.flake8]
 max-line-length = 88
 extend-ignore = [
     "E203",
     "S101",
+    "S311",
+    "S603",
 ]
 per-file-ignores = [
     "__init__.py:F401",
     "_version.py:BLK100",
     "docs/conf.py:E501",
     "tests/*.py:E731",
+    "src/strike/stats/rate.py:E101,E402,E501,E741,F401,F821,F841,B007,B008,W191",
+    "src/strike/stats/snglcoinc.py:E501,E731,E741,F401,F821,B028",
 ]
 exclude = [
     "build",
     "docs",
     "_version.py",
 ]
+
+[tool.docformatter]
+recursive = true
+in-place = true
+pre-summary-space = false
+wrap-summaries = 88
+wrap-descriptions = 88
+close-quotes-on-new-line = true
+force-wrap = false

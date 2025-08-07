@@ -30,7 +30,6 @@ def initializer(func):
         kwonlyargs,
         kwonlydefaults,
         ann,
-
     ) = inspect.getfullargspec(func)
 
     @wraps(func)

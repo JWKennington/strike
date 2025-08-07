@@ -1,4 +1,7 @@
-"""A program to compute the noise probability distributions of likehood ratios for inspiral triggers"""
+"""A program to compute the noise probability distributions of likehood ratios.
+
+For inspiral triggers.
+"""
 
 # Copyright (C) 2010--2015  Kipp Cannon, Chad Hanna
 # Copyright (C) 2024  Leo Tsukada
@@ -38,25 +41,39 @@ def parse_command_line():
         action="append",
         default=[],
         nargs="+",
-        help="Set the input LIKELIHOOD_RATIO filename. This can be given multiple times, being separated by a space, e.g., --input filename1 filename2 filename3.",
+        help=(
+            "Set the input LIKELIHOOD_RATIO filename. This can be given "
+            "multiple times, being separated by a space, e.g., --input "
+            "filename1 filename2 filename3."
+        ),
     )
     parser.add_argument(
         "--input-cache",
         metavar="filename",
-        help="Also load the LIKELIHOOD_RATIO files listed in this LAL cache.  See lalapps_path2cache for information on how to produce a LAL cache file.",
+        help=(
+            "Also load the LIKELIHOOD_RATIO files listed in this LAL cache. "
+            "See lalapps_path2cache for information on how to produce a LAL "
+            "cache file."
+        ),
     )
     parser.add_argument(
         "-o",
         "--output-rankingstatpdf-file",
         metavar="filename",
-        help="Write likelihood ratio histograms to this RANK_STAT_PDF file with a XML format.",
+        help=(
+            "Write likelihood ratio histograms to this RANK_STAT_PDF file "
+            "with a XML format."
+        ),
     )
     parser.add_argument(
         "--num-samples",
         metavar="N",
         default=2**24,
         type=int,
-        help="Construct ranking statistic histograms by drawing this many samples from the ranking statistic generator (default = 2^24).",
+        help=(
+            "Construct ranking statistic histograms by drawing this many "
+            "samples from the ranking statistic generator (default = 2^24)."
+        ),
     )
     parser.add_argument(
         "-j",
@@ -64,12 +81,18 @@ def parse_command_line():
         metavar="cores",
         default=4,
         type=int,
-        help="Number of cores to use when constructing ranking statistic histograms (default = 4 cores).",
+        help=(
+            "Number of cores to use when constructing ranking statistic "
+            "histograms (default = 4 cores)."
+        ),
     )
     parser.add_argument(
         "--add-zerolag-to-background",
         action="store_true",
-        help="Add zerolag events to background before populating coincident parameter PDF histograms",
+        help=(
+            "Add zerolag events to background before populating coincident "
+            "parameter PDF histograms"
+        ),
     )
     parser.add_argument(
         "--verbose-level",
@@ -82,7 +105,8 @@ def parse_command_line():
 
     paramdict = options.__dict__.copy()
     paramdict = {
-        key: str(val) if type(val) == list else val for key, val in paramdict.items()
+        key: str(val) if isinstance(val, list) else val
+        for key, val in paramdict.items()
     }
 
     if options.input_cache is not None:

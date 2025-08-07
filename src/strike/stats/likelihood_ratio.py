@@ -2,8 +2,7 @@
 
 # Copyright (C) 2023  Leo Tsukada, Chad Hanna
 
-from strike.utilities import data
-from strike.utilities.data import IfoCombo
+from __future__ import annotations
 
 #
 # =============================================================================
@@ -28,8 +27,8 @@ import random
 import sys
 import warnings
 from collections import OrderedDict, defaultdict
+from typing import Optional
 
-import lal
 import numpy
 from ligo import segments
 from ligo.lw import array as ligolw_array
@@ -55,6 +54,8 @@ from strike.stats import (
     snglcoinc,
     trigger_rate,
 )
+from strike.utilities import data
+from strike.utilities.data import IfoCombo
 from strike.utilities.initializer import initializer
 
 default_config = get_analysis_config()["default"]
@@ -66,7 +67,7 @@ __all__ = [
     "P_of_dt_dphi_given_tref_Template",
     "P_of_SNR_chisq_given_dt_dphi_tref_Template",
     "P_of_phiref_given_SNR_chisq_tref_dt_dphi_Template",
-    "LnLRDensityCL",
+    "LnLRDensity",
     "LnLikelihoodRatio",
 ]
 
@@ -126,16 +127,23 @@ class PFactor(object):
     # overwritten by CoincRates instance.
     coinc_rates = None
 
+    # Type hints for attributes set by @initializer
+    delta_t: float
+    template_ids: Optional[numpy.ndarray]
+    instruments: frozenset
+    min_instruments: int
+    idq_file: Optional[str]
+
     # NOTE : this decorator automatically set all the arguments in __init__()
     # as its attributes.
     @initializer
     def __init__(
         self,
         delta_t: float = 0,
-        template_ids: numpy.ndarray = None,
+        template_ids: Optional[numpy.ndarray] = None,
         instruments: frozenset = frozenset(("H1", "L1", "V1")),
         min_instruments: int = 1,
-        idq_file: str = None,
+        idq_file: Optional[str] = None,
         **kwargs,
     ):
         #
@@ -143,7 +151,7 @@ class PFactor(object):
         #
         if delta_t < 0.0:
             raise ValueError(f"delta_t={delta_t:g} must be >= 0")
-        if template_ids is not None and not template_ids.size > 0:
+        if template_ids is not None and not len(template_ids) > 0:
             raise ValueError("template_ids cannot be empty")
         if min_instruments < 1:
             raise ValueError("min_instruments=%d must be >= 1" % min_instruments)
@@ -167,10 +175,19 @@ class PFactor(object):
         # scipy >= 0.19 becomes available on LDG clusters this issue will go
         # away (can use qhull's algebraic geometry code for the probability
         # calculations).
-        self.coinc_rates = snglcoinc.CoincRates(
+        self.coinc_rates = snglcoinc.CoincRates(  # type: ignore[attr-defined]
             instruments=self.instruments,
             delta_t=self.delta_t,
             min_instruments=self.min_instruments,
+        )
+
+    def __eq__(self, other):
+        return isinstance(other, PFactor) and (
+            self.delta_t == other.delta_t
+            and (self.template_ids == other.template_ids).all()
+            and self.instruments == other.instruments
+            and self.min_instruments == other.min_instruments
+            and self.idq_file == other.idq_file
         )
 
     def lnp_signal(self, **kwargs):
@@ -193,6 +210,10 @@ class PFactor(object):
 
     def finish(self, **kwargs):
         pass
+
+    @property
+    def is_finished(self):
+        return True
 
     def __iadd__(self, other):
         if type(other) is not type(self):
@@ -243,7 +264,6 @@ class PFactor(object):
             instruments=self.instruments,
             min_instruments=self.min_instruments,
             idq_file=self.idq_file,
-            dtdphi_file=self.dtdphi_file,
         )
         return new
 
@@ -271,13 +291,6 @@ class PFactor(object):
         # FIXME : For the time being, idq_file is included for completeness but
         # is not used anywhere in the likelihood evaluation.
         xml.appendChild(ligolw_param.Param.from_pyvalue("idq_file", self.idq_file))
-        # FIXME : do we want to store InspiralExtrinsics instance itself? or Is
-        # the dtdphi_file enough? Self-contained xml would be useful when the
-        # dtdphi_file is set as a relative path or the file does not exist
-        # anymore.
-        xml.appendChild(
-            ligolw_param.Param.from_pyvalue("dtdphi_file", self.dtdphi_file)
-        )
         return xml
 
     @classmethod
@@ -307,9 +320,10 @@ class PFactor(object):
         try:
             template_ids = ligolw_array.get_array(xml, "template_ids")
             if template_ids is not None:
-                template_ids = numpy.sort(template_ids.array)
+                template_ids = numpy.sort(template_ids)
         except ValueError:
-            # for backward compatibility with old file format with template_ids stored as a single string
+            # for backward compatibility with old file format with
+            # template_ids stored as a single string
             template_ids = ligolw_param.get_pyvalue(xml, "template_ids")
             if template_ids is not None:
                 template_ids = numpy.sort(
@@ -330,7 +344,6 @@ class PFactor(object):
         except ValueError as e:
             print("idq file not found", e, file=sys.stderr)
             idq_file = None
-        dtdphi_file = ligolw_param.get_pyvalue(xml, "dtdphi_file")
         self = cls(
             delta_t=delta_t,
             template_ids=template_ids,
@@ -339,7 +352,6 @@ class PFactor(object):
             ),
             min_instruments=ligolw_param.get_pyvalue(xml, "min_instruments"),
             idq_file=idq_file,
-            dtdphi_file=dtdphi_file,
         )
         print(f"Parsing {self.ligo_lw_default_name} class")
         return self
@@ -352,7 +364,6 @@ class PFactor(object):
             instruments=rankingstat_gstlal.numerator.instruments,
             min_instruments=rankingstat_gstlal.min_instruments,
             idq_file=rankingstat_gstlal.numerator.idq_file,
-            dtdphi_file=rankingstat_gstlal.numerator.dtdphi_file,
         )
         print(f"Parsing {self.ligo_lw_default_name} class from GstLAL's RankingStat")
         return self
@@ -363,13 +374,17 @@ class P_of_Template(PFactor):
 
     population_model = None
 
+    # Type hints for attributes set by @initializer
+    counts_by_template_id: dict
+    population_model_file: Optional[str]
+
     # NOTE : this decorator automatically set all the arguments in __init__()
     # as its attributes.
     @initializer
     def __init__(
         self,
-        counts_by_template_id: dict = None,
-        population_model_file: str = None,
+        counts_by_template_id: Optional[dict] = None,
+        population_model_file: Optional[str] = None,
         **kwargs,
     ):
         super(P_of_Template, self).__init__(**kwargs)
@@ -383,11 +398,20 @@ class P_of_Template(PFactor):
         # to 1) REMOVE THE DEFAULT WHEN IT IS FIXED
 
         if counts_by_template_id is None:
-            self.counts_by_template_id = {k: 0 for k in self.template_ids}
+            if self.template_ids is not None:
+                self.counts_by_template_id = {k: 0 for k in self.template_ids}
+            else:
+                self.counts_by_template_id = {}
         else:
-            assert set(counts_by_template_id) == set(self.template_ids)
+            if self.template_ids is not None:
+                assert set(counts_by_template_id) == set(self.template_ids)
+            self.counts_by_template_id = counts_by_template_id
 
-        self.is_finished = False
+    def __eq__(self, other):
+        return super().__eq__(other) and (
+            self.counts_by_template_id == other.counts_by_template_id
+            and self.population_model_file == other.population_model_file
+        )
 
     def lnp_signal(self, **kwargs):
         """
@@ -426,13 +450,6 @@ class P_of_Template(PFactor):
         # construct generic seed objects providing initialization
         # data for the ranking statistics.
         if (
-            self.counts_by_template_id is not None
-            and other.counts_by_template_id is not None
-            and frozenset(self.counts_by_template_id.keys())
-            != frozenset(other.counts_by_template_id.keys())
-        ):
-            raise ValueError("incompatible template IDs")
-        elif (
             self.counts_by_template_id is not None
             and other.counts_by_template_id is not None
         ):
@@ -475,7 +492,8 @@ class P_of_Template(PFactor):
         template_ids = numpy.array([event.template_id for event in event_list])
         if not numpy.isin(template_ids, self.template_ids).all():
             raise ValueError(
-                f"event from wrong template. Offending template ids: {set(template_ids) - set(self.template_ids)}"
+                f"event from wrong template. Offending template ids: "
+                f"{set(template_ids) - set(self.template_ids)}"
             )
         for event in event_list:
             self.counts_by_template_id[event.template_id] += 1
@@ -500,7 +518,15 @@ class P_of_Template(PFactor):
 
         self.load_population_model(self.template_ids, self.population_model_file)
 
-        self.is_finished = True
+    @property
+    def is_finished(self):
+        return (
+            hasattr(self, "lnP_template_noise")
+            and isinstance(
+                self.population_model, inspiral_intrinsics.SourcePopulationModel
+            )
+            and self.population_model.polys is not None
+        )
 
     @classmethod
     def load_population_model(cls, template_ids, population_model_file):
@@ -517,7 +543,9 @@ class P_of_Template(PFactor):
             )
         else:
             print("Not loading population model")
-            warnings.warn("Population model already loaded. Ignoring new file.")
+            warnings.warn(
+                "Population model already loaded. Ignoring new file.", stacklevel=2
+            )
 
     def to_xml(self, name=LIGOLW_BASE_NAME):
         xml = super(P_of_Template, self).to_xml(name)
@@ -558,7 +586,8 @@ class P_of_Template(PFactor):
             if self.template_ids is not None and counts_by_template_id is not None:
                 counts_by_template_id = counts_by_template_id.array
         except ValueError:
-            # for backward compatibility with old file format with counts_by_template_ids stored as a single string
+            # for backward compatibility with old file format with
+            # counts_by_template_ids stored as a single string
             counts_by_template_id = ligolw_param.get_pyvalue(
                 xml, "counts_by_template_id"
             )
@@ -587,14 +616,19 @@ class P_of_Template(PFactor):
 class P_of_tref_given_Template(PFactor):
     ligo_lw_default_name = "P_of_tref_given_Template"
 
+    # Type hints for attributes set by @initializer
+    triggerrates: Optional["trigger_rate.triggerrates"]
+    horizon_history: Optional["horizonhistory.HorizonHistories"]
+    horizon_factors: Optional[dict]
+
     # NOTE : this decorator automatically set all the arguments in __init__()
     # as its attributes.
     @initializer
     def __init__(
         self,
-        triggerrates: trigger_rate.triggerrates = None,
-        horizon_history: horizonhistory.HorizonHistories = None,
-        horizon_factors=None,
+        triggerrates: Optional["trigger_rate.triggerrates"] = None,
+        horizon_history: Optional["horizonhistory.HorizonHistories"] = None,
+        horizon_factors: Optional[dict] = None,
         **kwargs,
     ):
         super(P_of_tref_given_Template, self).__init__(**kwargs)
@@ -608,6 +642,13 @@ class P_of_tref_given_Template(PFactor):
                 (instrument, horizonhistory.NearestLeafTree())
                 for instrument in self.instruments
             )
+
+    def __eq__(self, other):
+        return super().__eq__(other) and (
+            self.triggerrates == other.triggerrates
+            and self.horizon_history == other.horizon_history
+            and self.horizon_factors == other.horizon_factors
+        )
 
     def lnp_signal(self, **kwargs):
         """
@@ -680,7 +721,9 @@ class P_of_tref_given_Template(PFactor):
         out["t_ref"], rates, lnP_t = self.t_and_rate_gen()
         if len([rate for rate in rates.values() if rate > 0]) < self.min_instruments:
             raise ValueError(
-                f"The number of instrument with nonzero trigger rate at the time of a drawn trigger ({out['t_ref']}) is less than min_instrument={self.min_instruments}"
+                f"The number of instrument with nonzero trigger rate at the time "
+                f"of a drawn trigger ({out['t_ref']}) is less than "
+                f"min_instrument={self.min_instruments}"
             )
         # FIXME! Don't hard code 10s. We need to store template durations by ID
         # in the dist stats files.
@@ -715,12 +758,10 @@ class P_of_tref_given_Template(PFactor):
             # require that the horizon factors be the same within 1%
             for instrument, horizon_factors_self in self.horizon_factors.items():
                 for template_id, horizon_factor in horizon_factors_self.items():
-                    if (
-                        0.99
-                        > horizon_factor
-                        / other.horizon_factors[instrument][template_id]
-                        > 1.01
-                    ):
+                    frac_diff = (
+                        horizon_factor / other.horizon_factors[instrument][template_id]
+                    )
+                    if 0.99 > frac_diff or frac_diff > 1.01:
                         raise ValueError("incompatible horizon_factors")
         if self.horizon_factors is None and other.horizon_factors is not None:
             self.horizon_factors = other.horizon_factors
@@ -769,7 +810,7 @@ class P_of_tref_given_Template(PFactor):
                 instrument: {int(k): v for k, v in horizon_dict.items()}
                 for instrument, horizon_dict in horizon_factors.items()
             }
-            for instrument, horizon_dict in self.horizon_factors.items():
+            for _, horizon_dict in self.horizon_factors.items():
                 assert set(self.template_ids) == set(horizon_dict)
 
         self = cls(**(self.__dict__))
@@ -845,7 +886,7 @@ class P_of_tref_given_Template(PFactor):
 class P_of_ifos_given_tref(PFactor):
     ligo_lw_default_name = "P_of_ifos_given_tref"
 
-    p_of_ifos = {}
+    p_of_ifos: dict = {}
 
     # NOTE : this decorator automatically set all the arguments in __init__()
     # as its attributes.
@@ -922,6 +963,10 @@ class P_of_ifos_given_tref(PFactor):
             instruments=self.instruments, min_instruments=self.min_instruments
         )
 
+    @property
+    def is_finished(self):
+        return bool(self.p_of_ifos)
+
     @classmethod
     def load_p_of_ifos(cls, instruments=("H1", "K1", "L1", "V1"), min_instruments=1):
         if not cls.p_of_ifos:
@@ -949,7 +994,8 @@ class P_of_ifos_given_tref(PFactor):
 
         else:
             print(
-                "p_of_ifos has already been populated as a class attribute so skipping loading the p_of_instruments files...",
+                "p_of_ifos has already been populated as a class attribute so "
+                "skipping loading the p_of_instruments files...",
                 file=sys.stderr,
             )
 
@@ -992,10 +1038,13 @@ class P_of_dt_dphi_given_tref_Template(PFactor):
     @initializer
     def __init__(
         self,
-        dtdphi_file: str = None,
+        dtdphi_file: Optional[str] = None,
         **kwargs,
     ):
         super(P_of_dt_dphi_given_tref_Template, self).__init__(**kwargs)
+
+    def __eq__(self, other):
+        return super().__eq__(other) and self.dtdphi_file == other.dtdphi_file
 
     def lnp_signal(self, **kwargs):
         """
@@ -1057,7 +1106,15 @@ class P_of_dt_dphi_given_tref_Template(PFactor):
         )
         # FIXME : if we want to account for lnP_params of dt draw, we should
         # pre-compute that for each ifo combo
-        # self.lnP_params_dt = dict((instruments, sum(-math.log(2) - math.log(self.coinc_rates.tau[frozenset(instruments[0], instrument)]) for instrument in instruments[1:])) for instruments in self.coinc_rates.all_instrument_combos)
+        # self.lnP_params_dt = dict(
+        #     (instruments, sum(
+        #         -math.log(2) - math.log(
+        #             self.coinc_rates.tau[frozenset(instruments[0], instrument)]
+        #         )
+        #         for instrument in instruments[1:]
+        #     ))
+        #     for instruments in self.coinc_rates.all_instrument_combos
+        # )
 
     def __iadd__(self, other):
         super(P_of_dt_dphi_given_tref_Template, self).__iadd__(other)
@@ -1083,6 +1140,7 @@ class P_of_dt_dphi_given_tref_Template(PFactor):
 
     def copy(self):
         new = super(P_of_dt_dphi_given_tref_Template, self).copy()
+        new.dtdphi_file = self.dtdphi_file
         new = type(self)(**(new.__dict__))
         return new
 
@@ -1091,6 +1149,11 @@ class P_of_dt_dphi_given_tref_Template(PFactor):
         self.load_time_phase_snr(
             dtdphi_file=self.dtdphi_file, instruments=self.instruments
         )
+
+    @property
+    def is_finished(self):
+        # FIXME : this logic needs to be fixed once we let self.time_phase_snr a dict
+        return self.time_phase_snr is not None
 
     @classmethod
     def load_time_phase_snr(
@@ -1115,7 +1178,8 @@ class P_of_dt_dphi_given_tref_Template(PFactor):
                 )
         else:
             print(
-                "time_phase_snr has already been populated as a class attribute so skipping loading the dtdphi file...",
+                "time_phase_snr has already been populated as a class attribute so "
+                "skipping loading the dtdphi file...",
                 file=sys.stderr,
             )
 
@@ -1172,11 +1236,16 @@ class P_of_dt_dphi_given_tref_Template(PFactor):
 
     def to_xml(self, name=LIGOLW_BASE_NAME):
         xml = super(P_of_dt_dphi_given_tref_Template, self).to_xml(name)
+        xml.appendChild(
+            ligolw_param.Param.from_pyvalue("dtdphi_file", self.dtdphi_file)
+        )
         return xml
 
     @classmethod
     def from_xml(cls, xml, name=LIGOLW_BASE_NAME):
         self = super(P_of_dt_dphi_given_tref_Template, cls).from_xml(xml, name)
+        dtdphi_file = ligolw_param.get_pyvalue(xml, "dtdphi_file")
+        self.dtdphi_file = dtdphi_file
         self = cls(**(self.__dict__))
         return self
 
@@ -1189,24 +1258,6 @@ class P_of_dt_dphi_given_tref_Template(PFactor):
         self = cls(**(self.__dict__))
         return self
 
-    def phase_geocent(fplus_fcross, cosiota):
-        return -math.atan2(
-            fplus_fcross[1] * cosiota, fplus_fcross[0] * (1.0 + cosiota**2.0) / 2.0
-        )
-
-    def toa_geocent(location, ra, dec, gpstime):
-        return lal.TimeDelayFromEarthCenter(location, ra, dec, gpstime)
-
-    def effective_distance(fplus_fcross, cosiota, D=1):
-        return (
-            D
-            / (
-                (fplus_fcross[0] * 0.5 * (1.0 + cosiota**2)) ** 2
-                + (fplus_fcross[1] * cosiota) ** 2
-            )
-            ** 0.5
-        )
-
 
 class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
     ligo_lw_default_name = "P_of_SNR_chisq_given_dt_dphi_tref_Template"
@@ -1218,6 +1269,14 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
     snr_max = 1e9
     # netsnr_max = 1000
 
+    # Type annotations for attributes set by @initializer
+    snr_chisq_lnpdf_noise: Optional[dict]
+    snr_chisq_lnpdf_signal: Optional[dict]
+    snr_chisq_lnpdf_zerolag: Optional[dict]
+    count_tracker_chi: Optional[dict]
+    count_tracker_combochi: Optional[dict]
+    remove_counts_times: Optional[list]
+
     # NOTE : this decorator automatically set all the arguments in __init__()
     # as its attributes.
     @initializer
@@ -1228,9 +1287,9 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
         chi_bin_min: float = default_config["chi_bin_min"],
         chi_bin_max: float = default_config["chi_bin_max"],
         chi_bin_num: int = default_config["chi_bin_num"],
-        snr_chisq_lnpdf_noise: dict = None,
-        snr_chisq_lnpdf_signal: dict = None,
-        snr_chisq_lnpdf_zerolag: dict = None,
+        snr_chisq_lnpdf_noise: Optional[dict] = None,
+        snr_chisq_lnpdf_signal: Optional[dict] = None,
+        snr_chisq_lnpdf_zerolag: Optional[dict] = None,
         count_tracker_chi=None,
         count_tracker_combochi=None,
         remove_counts_times=None,
@@ -1294,8 +1353,10 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
                     for chi in ("chi", "combochi")
                 )
 
-        self.count_tracker_chi_temp = {ifo: OrderedDict() for ifo in self.instruments}
-        self.count_tracker_combochi_temp = {
+        self.count_tracker_chi_temp: dict = {
+            ifo: OrderedDict() for ifo in self.instruments
+        }
+        self.count_tracker_combochi_temp: dict = {
             ifo: OrderedDict() for ifo in self.instruments
         }
 
@@ -1316,7 +1377,20 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
             )
 
         self.noise_prior_is_added = False
-        self.is_finished = False
+
+    def __eq__(self, other):
+        return (
+            super().__eq__(other)
+            and self.snr_chisq_lnpdf_noise == other.snr_chisq_lnpdf_noise
+            and self.snr_chisq_lnpdf_signal == other.snr_chisq_lnpdf_signal
+            and self.snr_chisq_lnpdf_zerolag == other.snr_chisq_lnpdf_zerolag
+            and self.count_tracker_chi == other.count_tracker_chi
+            and self.count_tracker_chi_temp == other.count_tracker_chi_temp
+            and self.count_tracker_combochi == other.count_tracker_combochi
+            and self.count_tracker_combochi_temp == other.count_tracker_combochi_temp
+            and self.remove_counts_times == other.remove_counts_times
+            and self.use_combochisq == other.use_combochisq
+        )
 
     def lnp_signal(self, **kwargs):
         """
@@ -1413,6 +1487,11 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
         }
 
     def __iadd__(self, other):
+        if self.is_finished or other.is_finished:
+            raise ValueError(
+                "Cannot add two P_of_SNR_chisq_given_dt_dphi_tref_Template "
+                "instances after either of them is finished."
+            )
         super(P_of_SNR_chisq_given_dt_dphi_tref_Template, self).__iadd__(other)
 
         # FIXME : don't store use_combochisq as a static attribute. Instead,
@@ -1432,17 +1511,12 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
             lnpdfs_other = getattr(other, f"snr_chisq_lnpdf_{signal_noise_zerolag}")
             for key, lnpdf in lnpdfs_self.items():
                 lnpdf += lnpdfs_other[key]
-            setattr(
-                self,
-                f"lnpdfs_{signal_noise_zerolag}_interps",
-                self.mkinterps(lnpdfs_self),
-            )
 
         for chi_type in ("chi", "combochi"):
             ct_self = getattr(self, f"count_tracker_{chi_type}")
             ct_other = getattr(other, f"count_tracker_{chi_type}")
             for ifo, count_tracker in ct_other.items():
-                for gpstime, counts in count_tracker.items():
+                for gpstime, _ in count_tracker.items():
                     if gpstime in list(ct_self[ifo].keys()):
                         ct_self[ifo][gpstime] = numpy.concatenate(
                             (ct_self[ifo][gpstime], ct_other[ifo][gpstime])
@@ -1462,7 +1536,8 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
         template_ids = numpy.array([event.template_id for event in event_list])
         if not numpy.isin(template_ids, self.template_ids).all():
             raise ValueError(
-                f"event from wrong template. Offending template ids: {set(template_ids) - set(self.template_ids)}"
+                f"event from wrong template. Offending template ids: "
+                f"{set(template_ids) - set(self.template_ids)}"
             )
         # ignore events below threshold.  the trigger generation
         # mechanism now produces sub-threshold triggers to
@@ -1554,7 +1629,7 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
                 while len(ct_temp[ifo]) > num_keys:
                     ct_temp[ifo].popitem(last=False)
 
-    def train_signal(self, event, **kwargs):
+    def train_signal(self, *args, **kwargs):
         #
         # add a prior in the SNR-chisq histogram. This won't be run more than once.
         #
@@ -1684,7 +1759,7 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
                         lnpdf.bins[0].upper()[snrindices]
                         - lnpdf.bins[0].lower()[snrindices],
                     )
-                    chisq_array, dchisq = (
+                    chisq_array, _ = (
                         lnpdf.bins[1].centres()[rcossindices],
                         lnpdf.bins[1].upper()[rcossindices]
                         - lnpdf.bins[1].lower()[rcossindices],
@@ -1772,10 +1847,14 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
                     # These values are taken from a 40-day analysis period
                     if snr_kernel_bins < 6.5:
                         snr_kernel_bins = 6.5
-                        warnings.warn("Replacing snr kernel bins with 6.5")
+                        warnings.warn(
+                            "Replacing snr kernel bins with 6.5", stacklevel=2
+                        )
                     if chisq_kernel_bins < 10.5:
                         chisq_kernel_bins = 10.5
-                        warnings.warn("Replacing chisq kernel bins with 10.5")
+                        warnings.warn(
+                            "Replacing chisq kernel bins with 10.5", stacklevel=2
+                        )
 
                     # convolve bin count with density estimation kernel
                     rate.filter_array(
@@ -1801,13 +1880,12 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
                 self.mkinterps(snr_chisq_lnpdfs),
             )
 
-        #
-        # never allow PDFs that have had the density estimation
-        # transform applied to be written to disk:  on-disk files
-        # must only ever provide raw counts.  also don't allow
-        # density estimation to be applied twice
-        #
-        self.is_finished = True
+    @property
+    def is_finished(self):
+        return all(
+            hasattr(self, f"lnpdfs_{which}_interps")
+            for which in ["signal", "noise", "zerolag"]
+        )
 
     def create_plots(
         self,
@@ -2068,7 +2146,7 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
         #
         # after next time, this will be passed
         #
-        def add_snr_chisq_signal_model(**kwargs):
+        def add_snr_chisq_signal_model(*args, **kwargs):
             pass
 
         self.add_snr_chisq_signal_model = add_snr_chisq_signal_model
@@ -2104,7 +2182,8 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
         # This adds a faint power law that falls off faster than GWs
         # but not exponential (to avoid numerical errors). It has
         # approximately the same value at SNR 8 as does exp(-8**2 / 2.)
-        # NOTE : experiment a modified prior by the survival probability through peak finding during filtering
+        # NOTE : experiment a modified prior by the survival probability through
+        # peak finding during filtering
         k = 0
         n = 400
         psnr = binom.pmf(k, n, numpy.exp(-(snr**2) / 2.0)) * snr**-15
@@ -2118,7 +2197,7 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
         # requested events to this portion of the model
         arr *= number_of_events / arr.sum()
 
-        for key, lnpdf in self.snr_chisq_lnpdf_noise.items():
+        for _, lnpdf in self.snr_chisq_lnpdf_noise.items():
             # add in the noise model
             lnpdf.array += arr
             # re-normalize
@@ -2188,7 +2267,7 @@ class P_of_phiref_given_SNR_chisq_tref_dt_dphi_Template(PFactor):
         return self
 
 
-class LnLRDensityCL(object):
+class LnLRDensity(object):
     # Order matters!!
     # These need to be evaluated such that dependencies are met
     necessary_terms = {
@@ -2200,7 +2279,7 @@ class LnLRDensityCL(object):
         "P_of_phiref": P_of_phiref_given_SNR_chisq_tref_dt_dphi_Template,
     }
 
-    ligo_lw_default_name = "LnLRDensityCL"
+    ligo_lw_name_suffix = "strike_lnlrdensity"
 
     # NOTE : this decorator automatically set all the arguments in __init__()
     # as its attributes.
@@ -2210,6 +2289,9 @@ class LnLRDensityCL(object):
         self.terms = {t: kwargs.pop(t) for t in self.necessary_terms}
         for k in kwargs:
             setattr(self, k, kwargs[k])
+
+    def __eq__(self, other):
+        return isinstance(other, LnLRDensity) and self.terms == other.terms
 
     def __iadd__(self, other):
         if type(other) is not type(self):
@@ -2225,6 +2307,10 @@ class LnLRDensityCL(object):
     @property
     def segmentlists(self):
         return self.terms["P_of_tref_Dh"].triggerrates.segmentlistdict()
+
+    @property
+    def is_finished(self):
+        return all(term.is_finished for term in self.terms.values())
 
     def train_noise(self, event_list):
         for term in self.terms.values():
@@ -2303,8 +2389,8 @@ class LnLRDensityCL(object):
         return lnPs if terms_dict else lnPs["total"]
 
     def to_xml(self, name=LIGOLW_BASE_NAME):
-        xml = ligolw.LIGO_LW({"Name": f"{self.ligo_lw_default_name}:{name}"})
-        for term, c in self.terms.items():
+        xml = ligolw.LIGO_LW({"Name": f"{self.ligo_lw_name_suffix}:{name}"})
+        for _, c in self.terms.items():
             xml.appendChild(c.to_xml(name=name))
         return xml
 
@@ -2375,7 +2461,7 @@ def kwarggen(
     min_instruments,
 ):
     # segments and template_id held fixed
-    for snrs, chi2s_over_snr2s, combochi2s_over_snr2s, phase, dt in zip(
+    for snrs, chi2s_over_snr2s, combochi2s_over_snr2s, phase, dt in zip(  # noqa: B020
         kwarggeniter(snrs, min_instruments),
         kwarggeniter(chi2s_over_snr2s, min_instruments),
         kwarggeniter(combochi2s_over_snr2s, min_instruments),
@@ -2393,8 +2479,14 @@ def kwarggen(
         }
 
 
-class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
-    ligo_lw_name_suffix = "strike_rankingstat"
+class LnLikelihoodRatio(
+    snglcoinc.LnLikelihoodRatioMixin, LnLRDensity
+):  # type: ignore[name-defined]
+    ligo_lw_name_suffix = "strike_lnlikelihoodratio"
+
+    # Type annotations for attributes set by @initializer
+    snr_chisq_lnpdf_noise: dict
+    snr_chisq_lnpdf_signal: dict
 
     #
     # Default content handler for loading LnLikelihoodRatio objects from XML
@@ -2412,16 +2504,16 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
     @initializer
     def __init__(
         self,
-        template_ids: tuple = None,
+        template_ids: Optional[tuple] = None,
         instruments: frozenset = frozenset(("H1", "L1", "V1")),
         min_instruments: int = 1,
         network_snrsq_threshold: float = default_config["network_snrsq_threshold"],
-        counts_by_template_id: dict = None,
-        population_model_file: str = None,
-        dtdphi_file: str = None,
+        counts_by_template_id: Optional[dict] = None,
+        population_model_file: Optional[str] = None,
+        dtdphi_file: Optional[str] = None,
         delta_t: float = 0.005,
-        snr_chisq_lnpdf_noise: dict = None,
-        snr_chisq_lnpdf_signal: dict = None,
+        snr_chisq_lnpdf_noise: Optional[dict] = None,
+        snr_chisq_lnpdf_signal: Optional[dict] = None,
         triggerrates=None,
         horizon_history=None,
         horizon_factors=None,
@@ -2432,6 +2524,11 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
             self.snr_chisq_lnpdf_noise = {}
         if self.snr_chisq_lnpdf_signal is None:
             self.snr_chisq_lnpdf_signal = {}
+        if counts_by_template_id is None:
+            if template_ids is not None:
+                self.counts_by_template_id = {k: 0 for k in template_ids}
+            else:
+                self.counts_by_template_id = {}
         for term, term_cls in self.necessary_terms.items():
             if term not in kwargs or kwargs[term] is None:
                 kwargs[term] = term_cls(**(self.__dict__))
@@ -2439,6 +2536,24 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
 
         # lock
         # self.lock = get_lock()
+
+    def __eq__(self, other):
+        return (
+            isinstance(other, LnLikelihoodRatio)
+            and super().__eq__(other)
+            and (self.template_ids == other.template_ids).all()
+            and self.min_instruments == other.min_instruments
+            and self.idq_file == other.idq_file
+            and self.counts_by_template_id == other.counts_by_template_id
+            and self.population_model_file == other.population_model_file
+            and self.triggerrates == other.triggerrates
+            and self.delta_t == other.delta_t
+            and self.horizon_history == other.horizon_history
+            and self.horizon_factors == other.horizon_factors
+            and self.dtdphi_file == other.dtdphi_file
+            and self.snr_chisq_lnpdf_noise == other.snr_chisq_lnpdf_noise
+            and self.snr_chisq_lnpdf_signal == other.snr_chisq_lnpdf_signal
+        )
 
     def fast_path_cut(self, snrs, chi2s_over_snr2s, **kwargs):
         """
@@ -2473,6 +2588,8 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
         ):
             # check if the given trigger is outside of SNR-chisq boundaries.
             return True
+        else:
+            return False
 
     def __call__(self, terms_dict=False, **kwargs):
         """
@@ -2483,14 +2600,11 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
         if self.fast_path_cut(**kwargs):
             lnPs["LR"] = {"total": NegInf}
             logger = logging.getLogger("LR_components")
-            logger.debug(
-                "\n".join(
-                    key1
-                    + ":"
-                    + "\n".join(key2 + ":" + str(val2) for key2, val2 in val1.items())
-                    for key1, val1 in lnPs.items()
-                )
+            debug_msg = "\n".join(
+                f"{key1}:" + "\n".join(f"{key2}:{val2}" for key2, val2 in val1.items())
+                for key1, val1 in lnPs.items()
             )
+            logger.debug("%s", debug_msg)
             return lnPs if terms_dict else lnPs["LR"]["total"]
 
         # ranking statistic is only defined for SNRs at or above
@@ -2505,7 +2619,7 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
         # full ln L ranking stat.  we define the ranking statistic
         # to be the largest ln L from all allowed subsets of
         # triggers. Maximizes over higher than double IFO combos.
-        # LnLRDensityCL doesn't have a call method, so this resolves correctly.
+        # LnLRDensity doesn't have a call method, so this resolves correctly.
         lnPs["numerator"] = self.numerator(terms_dict=True, **kwargs)
         lnPs["denominator"] = self.denominator(terms_dict=True, **kwargs)
         lnPs["LR"] = {
@@ -2516,11 +2630,14 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
         lnPs["LR"]["total"] += lnPs["singles_penalty"]
         logger = logging.getLogger("LR_components")
         logger.debug("Trigger parameters")
-        logger.debug(", ".join(key + ":" + str(val) for key, val in kwargs.items()))
+        debug_params = ", ".join(f"{key}:{val}" for key, val in kwargs.items())
+        logger.debug("%s", debug_params)
         logger.debug("LR terms")
-        logger.debug("\n".join(key + ":" + str(val) for key, val in lnPs.items()))
+        debug_terms = "\n".join(f"{key}:{val}" for key, val in lnPs.items())
+        logger.debug("%s", debug_terms)
         logger.debug("\n")
-        # FIXME: This is already done in the __call__ method of snglcoinc.LnLikelihoodRatioMixin
+        # FIXME: This is already done in the __call__ method of
+        # snglcoinc.LnLikelihoodRatioMixin
         # Don't repeat this here and instead call that method here
         if math.isinf(lnPs["numerator"]["total"]) and math.isinf(
             lnPs["denominator"]["total"]
@@ -2528,7 +2645,7 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
             if lnPs["numerator"]["total"] < 0.0 and lnPs["denominator"]["total"] < 0.0:
                 return NegInf
             if lnPs["numerator"]["total"] > 0.0 and lnPs["denominator"]["total"] > 0.0:
-                warnings.warn("inf/inf encountered")
+                warnings.warn("inf/inf encountered", stacklevel=2)
         return lnPs if terms_dict else lnPs["LR"]["total"]
 
     def kwargs_from_triggers(self, triggers, offsetvector):
@@ -2748,7 +2865,7 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
             )
 
         else:
-            ValueError(
+            raise ValueError(
                 'Incompatible noise_or_signal=%s, choose "noise" or "signal"'
                 % noise_or_signal
             )
@@ -2947,7 +3064,7 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
         template_ids_fake.flags.writeable = False
         instruments_fake = frozenset(tuple(instruments))
         horizon_factors_fake = {
-            instrument: {template_id: 1 for template_id in template_ids_fake}
+            instrument: {int(template_id): 1 for template_id in template_ids_fake}
             for instrument in instruments_fake
         }
         dtdphi_file = (
@@ -2986,11 +3103,14 @@ class LnLikelihoodRatio(snglcoinc.LnLikelihoodRatioMixin, LnLRDensityCL):
             horizon_factors=horizon_factors_fake,
         )
 
-        class population_model_fake(object):
-            def lnP_template_signal(*args, **kwargs):
-                return 0
+        def load_population_model_fake(*args, **kwargs):
+            class population_model_fake(object):
+                def lnP_template_signal(*args, **kwargs):
+                    return 0
 
-        fake.population_model = population_model_fake
+            fake.terms["P_of_Template"].population_model = population_model_fake
+
+        fake.terms["P_of_Template"].load_population_model = load_population_model_fake
 
         def add_old_signal_model(*arg, **kwargs):
             # normalize to 10 *mi*llion signals.  this count makes the

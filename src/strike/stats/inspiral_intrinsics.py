@@ -14,27 +14,27 @@
 
 import h5py
 import numpy
-
-try:
-    from scipy.interpolate import PPoly
-except ImportError:
-    # argh, scipy too old
-    # FIXME:  delete this when we can rely on LDG sites having a
-    # new-enough scipy
-    from lal.rate import IrregularBins
-
-    class PPoly(object):
-        def __init__(self, c, x):
-            self.intervals = IrregularBins(x)
-            self.coeffs = c
-            self.x0 = x
-
-        def __call__(self, x):
-            i = self.intervals[x]
-            return (numpy.poly1d(self.coeffs[:, i].squeeze())(x - self.x0[i]),)
-
+from scipy.interpolate import PPoly
 
 from strike import stats as strikestats
+
+# # NOTE:  PPoly is a new class in scipy 0.18.0, and here we assume scipy is new enough.
+# except ImportError:
+#     # argh, scipy too old
+#     # FIXME:  delete this when we can rely on LDG sites having a
+#     # new-enough scipy
+#     from lal.rate import IrregularBins
+
+#     class PPoly(object):  # type: ignore[no-redef]
+#         def __init__(self, c, x):
+#             self.intervals = IrregularBins(x)
+#             self.coeffs = c
+#             self.x0 = x
+
+#         def __call__(self, x):
+#             i = self.intervals[x]
+#             return (numpy.poly1d(self.coeffs[:, i].squeeze())(x - self.x0[i]),)
+
 
 __all__ = ["UniformInTemplatePopulationModel", "SourcePopulationModel"]
 
@@ -76,8 +76,10 @@ class SourcePopulationModel(object):
     #
     # NOTE: future code will have this comment and these next two lines deleted.
     #
-    # POPULATION_MODELS_PATH = os.path.join(strike_config_paths["pkgdatadir"], "population_models")
-    # DEFAULT_FILENAME = os.path.join(POPULATION_MODELS_PATH, "O2/lnP_template_signal_BBH_logm_reweighted_mchirp.hdf5")
+    # POPULATION_MODELS_PATH = os.path.join(strike_config_paths["pkgdatadir"],
+    #                                        "population_models")
+    # DEFAULT_FILENAME = os.path.join(POPULATION_MODELS_PATH,
+    #                                 "O2/lnP_template_signal_BBH_logm_reweighted_mchirp.hdf5")
 
     def __init__(self, template_ids, filename=None):
         """

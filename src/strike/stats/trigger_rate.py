@@ -275,12 +275,6 @@ class ratebinlist(segments.segmentlist):
         val = super(ratebinlist, self).__getitem__(index)
         return self.__class__(val) if isinstance(index, slice) else val
 
-    # FIXME:  delete after porting to 3
-    def __getslice__(self, *args, **kwargs):
-        # make sure to return slices as ratebinlist objects, not
-        # native list objects
-        return self.__class__(super(ratebinlist, self).__getslice__(*args, **kwargs))
-
     @property
     def count(self):
         return sum(seg.count for seg in self)
@@ -382,7 +376,7 @@ class ratebinlist(segments.segmentlist):
             del self[:]
             return self
         if other is self:
-            self[:] = (ratebin(seg, seg.count * 2) for seg in self)
+            self[:] = (ratebin(*seg, count=seg.count * 2) for seg in self)
             return self
 
         def andgen(self, other):

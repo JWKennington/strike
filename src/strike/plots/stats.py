@@ -13,19 +13,20 @@
 # =============================================================================
 #
 
+from __future__ import annotations
+
 import bisect
 import math
 import warnings
+from typing import Optional
 
-import numpy
 import matplotlib
-from matplotlib import pyplot
-from matplotlib import figure
+import numpy
+from matplotlib import figure, pyplot
 from matplotlib.backends.backend_agg import FigureCanvasAgg as FigureCanvas
 
-from strike.stats.snglcoinc import light_travel_time
-
 from strike.plots import util as plotutil
+from strike.stats.snglcoinc import light_travel_time
 
 matplotlib.rcParams.update(
     {
@@ -58,12 +59,18 @@ def plot_snr_chi_pdf(
         base = "snr_chi"
 
     # also checks that which is an allowed value
-    tag = {
-        "background_pdf": "Noise",
-        "injection_pdf": "Signal",
-        "zero_lag_pdf": "Candidates",
-        "LR": "LR",
-    }[which]
+    try:
+        tag = {
+            "background_pdf": "Noise",
+            "injection_pdf": "Signal",
+            "zero_lag_pdf": "Candidates",
+            "LR": "LR",
+        }[which]
+    except KeyError:
+        valid_options = ["background_pdf", "injection_pdf", "zero_lag_pdf", "LR"]
+        raise KeyError(
+            f"invalid which ({which}) : choose from {', '.join(valid_options)}"
+        )
 
     # sngls is a sequence of {instrument: (snr, chisq)} dictionaries,
     # obtain the coordinates for a sngls scatter plot for this
@@ -92,8 +99,6 @@ def plot_snr_chi_pdf(
         with numpy.errstate(invalid="ignore"):
             binnedarray.array[:, :] = num.at_centres() - den.at_centres()
         binnedarray.array[num.count.array == 0] = float("-inf")
-    else:
-        raise ValueError(f"invalid which ({which})")
 
     # the last bin can have a centre at infinity, and its value is
     # always 0 anyway so there's no point in trying to include it
@@ -128,8 +133,6 @@ def plot_snr_chi_pdf(
     elif which == "zero_lag_pdf":
         norm = matplotlib.colors.Normalize(vmin=-30.0, vmax=z.max())
         levels = 50
-    else:
-        raise ValueError(f"invalid which ({which})")
 
     mesh = axes.pcolormesh(x, y, z.T, norm=norm, cmap="afmhot", shading="gouraud")
     if which == "LR":
@@ -187,13 +190,19 @@ def plot_snr_chi_pdf(
             r"$\ln P(\xi%s^{2} / \mathrm{SNR}^{2} | \mathrm{SNR}, \mathrm{signal} ) / P(\mathrm{SNR}, \xi%s^{2} / \mathrm{SNR}^{2} | \mathrm{noise})$ in %s"  # noqa E501
             % (label, label, instrument)
         )
-    else:
-        raise ValueError(tag)
     fig.tight_layout(pad=0.8)
     return fig
 
 
-def plot_dtdphi(PFactor, ifo1, ifo2, snrs, horizons, event_dt=None, event_dphi=None):
+def plot_dtdphi(
+    PFactor,
+    ifo1,
+    ifo2,
+    snrs,
+    horizons,
+    event_dt: Optional[float] = None,
+    event_dphi: Optional[float] = None,
+):
     len_arr = 100
     dt_max = light_travel_time(ifo1, ifo2)
     dtvec = numpy.linspace(-dt_max, dt_max, len_arr)

@@ -106,6 +106,9 @@ class NearestLeafTree(object):
             raise ValueError("items must be sequence of two-element sequences")
         self.tree.sort()
 
+    def __eq__(self, value):
+        return isinstance(value, NearestLeafTree) and self.tree == value.tree
+
     def __setitem__(self, x, val):
         """
         Example:
@@ -627,7 +630,12 @@ class HorizonHistories(dict):
                     continue
                 items[j] = items[i]
                 j += 1
-            del items[j:]
+
+            # Explicitly save the last value
+            items[j] = items[-1]
+            # del j+1 to end b/c when no items are removed
+            # j to end will delete the last value always
+            del items[j + 1 :]
 
             # replace
             self[instrument] = type(horizon_history)(items)

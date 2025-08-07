@@ -8,11 +8,11 @@ class TestStrikeImports:
 
     def test_import_no_data(self):
         """Test importing strike without data setup"""
-        import strike
+        import strike  # noqa: F401
 
     def test_import_stats_no_data(self):
         """Test importing strike without data setup"""
-        from strike.stats import (
+        from strike.stats import (  # noqa: F401
             far,
             inspiral_extrinsics,
             inspiral_intrinsics,
