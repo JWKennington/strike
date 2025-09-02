@@ -32,12 +32,13 @@ from functools import partial
 
 import numpy
 import scipy
-from ligo.lw import array as ligolw_array
-from ligo.lw import ligolw, lsctables
-from ligo.lw import param as ligolw_param
-from ligo.lw import utils as ligolw_utils
-from ligo.lw.utils import process as ligolw_process
-from ligo.segments import utils as segmentsUtils
+from igwn_ligolw import array as ligolw_array
+from igwn_ligolw import ligolw, lsctables
+from igwn_ligolw import param as ligolw_param
+from igwn_ligolw import utils as ligolw_utils
+
+# from igwn_ligolw.utils import process as ligolw_process
+from igwn_segments import utils as segmentsUtils
 from scipy import interpolate
 from tqdm import tqdm
 
@@ -92,7 +93,7 @@ def binned_log_likelihood_ratio_rates_from_samples(
 
 
 class RankingStatPDF(object):
-    ligo_lw_name_suffix = "strike_rankingstatpdf"
+    igwn_ligolw_name_suffix = "strike_rankingstatpdf"
     extinction_fitting_limits = (1 / 2.0, 1 / 100.0)
     # extinction curve fitting is done for the range of LRs
     # corresponding to the 1/2 and 1/100 point of the zl CCDF
@@ -491,7 +492,7 @@ class RankingStatPDF(object):
         serialization.
         """
         if suffix is None:
-            suffix = cls.ligo_lw_name_suffix
+            suffix = cls.igwn_ligolw_name_suffix
         name = f"{name}:{suffix}"
         xml = [
             elem
@@ -516,14 +517,14 @@ class RankingStatPDF(object):
         self.noise_lr_lnpdf = rate.BinnedLnPDF.from_xml(xml, "noise_lr_lnpdf")
         self.signal_lr_lnpdf = rate.BinnedLnPDF.from_xml(xml, "signal_lr_lnpdf")
         self.zero_lag_lr_lnpdf = rate.BinnedLnPDF.from_xml(xml, "zero_lag_lr_lnpdf")
-        self.segments = ligolw_param.get_pyvalue(xml, "segments").strip()
+        self.segments = ligolw_param.Param.get_param(xml, "segments").value.strip()
         self.segments = segmentsUtils.from_range_strings(
             self.segments.split(",") if self.segments else [], float
         )
 
         try:
             self.template_ids = numpy.sort(
-                ligolw_array.get_array(xml, "template_ids").array
+                ligolw_array.Array.get_array(xml, "template_ids").array
             )
         except ValueError:
             # for backward compatibility with old file format with
@@ -533,7 +534,9 @@ class RankingStatPDF(object):
                     frozenset(
                         map(
                             int,
-                            ligolw_param.get_pyvalue(xml, "template_ids").split(","),
+                            ligolw_param.Param.get_param(
+                                xml, "template_ids"
+                            ).value.split(","),
                         )
                     )
                 )
@@ -542,7 +545,7 @@ class RankingStatPDF(object):
 
         try:
             self.instruments = lsctables.instrumentsproperty.get(
-                ligolw_param.get_pyvalue(xml, "instruments")
+                ligolw_param.Param.get_param(xml, "instruments")
             )
         except ValueError:
             # for backward compatibility with old file format without
@@ -550,7 +553,7 @@ class RankingStatPDF(object):
             self.instruments = frozenset(("H1", "L1", "V1"))
 
         try:
-            self.noise_counts_before_extinction = ligolw_param.get_pyvalue(
+            self.noise_counts_before_extinction = ligolw_param.Param.get_param(
                 xml, "noise_counts_before_extinction"
             )
         except ValueError:
@@ -568,7 +571,8 @@ class RankingStatPDF(object):
         self.signal_lr_lnpdf.normalize()
         self.zero_lag_lr_lnpdf.normalize()
 
-        xml = ligolw.LIGO_LW({"Name": f"{name}:{self.ligo_lw_name_suffix}"})
+        root = ligolw.Document()
+        xml = ligolw.LIGO_LW({"Name": f"{name}:{self.igwn_ligolw_name_suffix}"})
         xml.appendChild(self.noise_lr_lnpdf.to_xml("noise_lr_lnpdf"))
         xml.appendChild(self.signal_lr_lnpdf.to_xml("signal_lr_lnpdf"))
         xml.appendChild(self.zero_lag_lr_lnpdf.to_xml("zero_lag_lr_lnpdf"))
@@ -584,8 +588,9 @@ class RankingStatPDF(object):
                 int(self.noise_counts_before_extinction),
             )
         )
+        root.appendChild(xml)
 
-        return xml
+        return root
 
     @classmethod
     def load(cls, url, verbose=False, gstlal=False):
@@ -607,7 +612,7 @@ class RankingStatPDF(object):
     def save(self, url, process_name=None, process_params=None, verbose=False):
         xmldoc = self.to_xml()
         if process_name is not None and process_params is not None:
-            process = ligolw_process.register_to_xmldoc(
+            process = ligolw.Document.register_process(
                 xmldoc, process_name, process_params
             )
             process.set_end_time_now()
@@ -617,7 +622,7 @@ class RankingStatPDF(object):
     def save_fileobj(self, fileobj, process_name=None, process_params=None):
         xmldoc = self.to_xml()
         if process_name is not None and process_params is not None:
-            process = ligolw_process.register_to_xmldoc(
+            process = ligolw.Document.register_process(
                 xmldoc, process_name, process_params
             )
             process.set_end_time_now()

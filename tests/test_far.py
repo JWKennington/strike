@@ -155,7 +155,7 @@ class TestRankingStatPDF:
     @staticmethod
     def mock_rankingstat_pdf(seed_pdf=None):
         import scipy
-        from ligo.segments import utils as segmentsUtils
+        from igwn_segments import utils as segmentsUtils
 
         nsamples = 2**10
         rs_fake = LnLikelihoodRatio.fake(instruments=["H1", "L1", "V1"])
@@ -381,8 +381,8 @@ class TestRankingStatPDF:
 
     def test_class_attributes(self):
         """Test that class attributes are properly defined"""
-        assert hasattr(RankingStatPDF, "ligo_lw_name_suffix")
-        assert RankingStatPDF.ligo_lw_name_suffix == "strike_rankingstatpdf"
+        assert hasattr(RankingStatPDF, "igwn_ligolw_name_suffix")
+        assert RankingStatPDF.igwn_ligolw_name_suffix == "strike_rankingstatpdf"
         assert hasattr(RankingStatPDF, "extinction_fitting_limits")
         assert RankingStatPDF.extinction_fitting_limits == (0.5, 0.01)
 
@@ -429,7 +429,7 @@ class TestRankingStatPDF:
         with mock.patch("multiprocessing.SimpleQueue") as mock_queue_class:
             with mock.patch("multiprocessing.Process") as mock_process_class:
                 with mock.patch("time.sleep") as mock_sleep:
-                    with mock.patch("ligo.segments.utils.vote") as mock_vote:
+                    with mock.patch("igwn_segments.utils.vote") as mock_vote:
                         mock_vote.return_value = mock.Mock()
 
                         # Mock queue and process instances
@@ -499,7 +499,7 @@ class TestRankingStatPDF:
 
         # Test single-threaded execution (nthreads = 1)
         with mock.patch("queue.Queue") as mock_queue_class:
-            with mock.patch("ligo.segments.utils.vote") as mock_vote:
+            with mock.patch("igwn_segments.utils.vote") as mock_vote:
                 mock_vote.return_value = mock.Mock()
 
                 # Mock queue instance
@@ -565,7 +565,7 @@ class TestRankingStatPDF:
 
         # Test with verbose=True
         with mock.patch("queue.Queue") as mock_queue_class:
-            with mock.patch("ligo.segments.utils.vote") as mock_vote:
+            with mock.patch("igwn_segments.utils.vote") as mock_vote:
                 with mock.patch("sys.stderr") as mock_stderr:
                     mock_vote.return_value = mock.Mock()
 
@@ -620,7 +620,7 @@ class TestRankingStatPDF:
         with mock.patch("multiprocessing.SimpleQueue") as mock_queue_class:
             with mock.patch("multiprocessing.Process") as mock_process_class:
                 with mock.patch("time.sleep"):
-                    with mock.patch("ligo.segments.utils.vote") as mock_vote:
+                    with mock.patch("igwn_segments.utils.vote") as mock_vote:
                         mock_vote.return_value = mock.Mock()
 
                         mock_queue = mock.Mock()
@@ -662,7 +662,7 @@ class TestRankingStatPDF:
 
         # Test the density estimation and normalization steps
         with mock.patch("queue.Queue") as mock_queue_class:
-            with mock.patch("ligo.segments.utils.vote") as mock_vote:
+            with mock.patch("igwn_segments.utils.vote") as mock_vote:
                 mock_vote.return_value = mock.Mock()
 
                 mock_queue = mock.Mock()
@@ -718,7 +718,7 @@ class TestRankingStatPDF:
         mock_rankingstat.instruments = frozenset(["H1", "L1"])
         mock_rankingstat.template_ids = np.array([1, 2, 3])
 
-        with mock.patch("ligo.segments.utils.vote") as mock_vote:
+        with mock.patch("igwn_segments.utils.vote") as mock_vote:
             mock_vote.return_value = mock.Mock()
 
             # Test with nsamples=0 (should return early without sampling)
@@ -744,7 +744,7 @@ class TestRankingStatPDF:
         mock_rankingstat.instruments = frozenset(["H1", "L1"])
         mock_rankingstat.template_ids = None  # This should trigger the error
 
-        with mock.patch("ligo.segments.utils.vote") as mock_vote:
+        with mock.patch("igwn_segments.utils.vote") as mock_vote:
             mock_vote.return_value = mock.Mock()
 
             with pytest.raises(
@@ -1367,17 +1367,17 @@ class TestRankingStatPDF:
         with pytest.raises(ValueError, match="XML tree must contain exactly one"):
             RankingStatPDF.from_xml(mock_xml, "strike_stats")
 
-    @mock.patch("ligo.lw.lsctables.instrumentsproperty.get")
-    @mock.patch("ligo.segments.utils.from_range_strings")
-    @mock.patch("ligo.lw.array.get_array")
-    @mock.patch("ligo.lw.param.get_pyvalue")
+    @mock.patch("igwn_ligolw.lsctables.instrumentsproperty.get")
+    @mock.patch("igwn_segments.utils.from_range_strings")
+    @mock.patch("igwn_ligolw.array.Array.get_array")
+    @mock.patch("igwn_ligolw.param.Param.get_param")
     @mock.patch("strike.stats.rate.BinnedLnPDF.from_xml")
     @mock.patch.object(RankingStatPDF, "get_xml_root")
     def test_from_xml_template_ids_backward_compatibility(
         self,
         mock_get_root,
         mock_binned_from_xml,
-        mock_get_pyvalue,
+        mock_get_param,
         mock_get_array,
         mock_from_range,
         mock_instr_get,
@@ -1393,26 +1393,29 @@ class TestRankingStatPDF:
         # Mock the BinnedLnPDF.from_xml calls
         mock_binned_from_xml.return_value = mock.Mock()
 
-        # Mock ligolw_param.get_pyvalue for segments and instruments
-        # Mock ligolw_array.get_array to raise ValueError
+        # Mock ligolw_param.Param.get_param for segments and instruments
+        # Mock ligolw_array.Array.get_array to raise ValueError
         # (simulating old format)
         mock_get_array.side_effect = ValueError("array not found")
 
         # Set up the backward compatibility path - template_ids
         # as comma-separated string
-        def mock_get_pyvalue_side_effect(xml, param_name):
+        def mock_get_param_side_effect(xml, param_name):
+            mock_param = mock.Mock()
             if param_name == "segments":
-                return "0:100,200:300"
+                mock_param.value = "0:100,200:300"
             elif param_name == "template_ids":
-                return "1,3,2,1,3"  # Duplicates to test frozenset behavior
+                mock_param.value = "1,3,2,1,3"
+                return mock_param
             elif param_name == "instruments":
-                return "H1,L1,V1"
+                mock_param.value = "H1,L1,V1"
             elif param_name == "noise_counts_before_extinction":
-                return 100000
+                mock_param.value = 100000
             else:
                 raise ValueError(f"Unknown parameter: {param_name}")
+            return mock_param
 
-        mock_get_pyvalue.side_effect = mock_get_pyvalue_side_effect
+        mock_get_param.side_effect = mock_get_param_side_effect
 
         # Mock segmentsUtils.from_range_strings
         mock_from_range.return_value = mock.Mock()
@@ -1431,17 +1434,17 @@ class TestRankingStatPDF:
         # Verify that the array is read-only
         assert not pdf.template_ids.flags.writeable
 
-    @mock.patch("ligo.lw.lsctables.instrumentsproperty.get")
-    @mock.patch("ligo.segments.utils.from_range_strings")
-    @mock.patch("ligo.lw.array.get_array")
-    @mock.patch("ligo.lw.param.get_pyvalue")
+    @mock.patch("igwn_ligolw.lsctables.instrumentsproperty.get")
+    @mock.patch("igwn_segments.utils.from_range_strings")
+    @mock.patch("igwn_ligolw.array.Array.get_array")
+    @mock.patch("igwn_ligolw.param.Param.get_param")
     @mock.patch("strike.stats.rate.BinnedLnPDF.from_xml")
     @mock.patch.object(RankingStatPDF, "get_xml_root")
     def test_from_xml_noise_counts_before_extinction_backward_compatibility(
         self,
         mock_get_root,
         mock_binned_from_xml,
-        mock_get_pyvalue,
+        mock_get_param,
         mock_get_array,
         mock_from_range,
         mock_instr_get,
@@ -1474,25 +1477,27 @@ class TestRankingStatPDF:
 
         mock_binned_from_xml.side_effect = mock_binned_side_effect
 
-        # Mock ligolw_param.get_pyvalue to simulate missing
+        # Mock ligolw_param.Param.get_param to simulate missing
         # noise_counts_before_extinction
         mock_array = mock.Mock()
         mock_array.array = np.array([1, 2, 3])
         mock_get_array.return_value = mock_array
 
         # Set up get_pyvalue to raise ValueError for noise_counts_before_extinction
-        def mock_get_pyvalue_side_effect(xml, param_name):
+        def mock_get_param_side_effect(xml, param_name):
+            mock_param = mock.Mock()
             if param_name == "segments":
-                return "0:100"
+                mock_param.value = "0:100"
             elif param_name == "instruments":
-                return "H1,L1"
+                mock_param.value = "H1,L1"
             elif param_name == "noise_counts_before_extinction":
                 # This should trigger the ValueError to enter backward compatibility
                 raise ValueError("parameter not found")
             else:
                 raise ValueError(f"Unknown parameter: {param_name}")
+            return mock_param
 
-        mock_get_pyvalue.side_effect = mock_get_pyvalue_side_effect
+        mock_get_param.side_effect = mock_get_param_side_effect
 
         # Mock other dependencies
         mock_from_range.return_value = mock.Mock()

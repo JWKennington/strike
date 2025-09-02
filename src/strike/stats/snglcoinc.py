@@ -48,10 +48,10 @@ from collections import ChainMap, Counter
 import lal
 import numpy
 import scipy.optimize
+from igwn_ligolw import ligolw, lsctables
+from igwn_ligolw.utils import coincs as ligolw_coincs
 from lalburst import offsetvector
-from ligo import segments
-from ligo.lw import ligolw, lsctables
-from ligo.lw.utils import coincs as ligolw_coincs
+import igwn_segments as segments
 from scipy import spatial
 
 __author__ = "Kipp Cannon <kipp.cannon@ligo.org>"

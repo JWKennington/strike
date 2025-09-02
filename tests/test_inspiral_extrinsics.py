@@ -7,7 +7,7 @@ from unittest import mock
 import numpy as np
 import pytest
 
-from ligo.lw import array as ligolw_array
+from igwn_ligolw import array as ligolw_array
 
 from strike.stats import rate, likelihood_ratio
 from strike.stats.inspiral_extrinsics import (
@@ -1091,7 +1091,9 @@ class TestNumeratorSNRCHIPDF:
 
         with mock.patch.object(NumeratorSNRCHIPDF, "get_xml_root") as mock_get_xml_root:
             with mock.patch("builtins.super") as mock_super:
-                with mock.patch.object(ligolw_array, "get_array") as mock_get_array:
+                with mock.patch.object(
+                    ligolw_array.Array, "get_array"
+                ) as mock_get_array:
 
                     # Set up mocks
                     mock_get_xml_root.return_value = mock_xml_element
@@ -1120,7 +1122,7 @@ class TestNumeratorSNRCHIPDF:
                         mock_xml_element, "test_name"
                     )
 
-                    # Verify ligolw_array.get_array was called to extract norm
+                    # Verify ligolw_array.Array.get_array was called to extract norm
                     mock_get_array.assert_called_once_with(mock_xml_element, "norm")
 
                     # Verify the result is the parent instance

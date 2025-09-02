@@ -18,9 +18,9 @@ import random
 from bisect import bisect_right
 
 import numpy
-from ligo import segments
-from ligo.lw import array as ligolw_array
-from ligo.lw import ligolw
+from igwn_ligolw import array as ligolw_array
+from igwn_ligolw import ligolw
+import igwn_segments as segments
 
 __all__ = ["ratebin", "ratebinlist", "triggerrates"]
 
@@ -499,7 +499,7 @@ class ratebinlist(segments.segmentlist):
         # numpy.float64 objects and confuse things
         return cls(
             ratebin((float(start), float(stop)), count=int(count))
-            for (start, stop, count) in ligolw_array.get_array(
+            for (start, stop, count) in ligolw_array.Array.get_array(
                 xml, f"{name}:ratebinlist"
             ).array[:]
         )

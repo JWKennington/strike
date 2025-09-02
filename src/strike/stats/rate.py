@@ -65,12 +65,12 @@ else:
 	pass
 """
 import lal
+from igwn_ligolw import array as ligolw_array
+from igwn_ligolw import ligolw
+from igwn_ligolw import param as ligolw_param
+from igwn_ligolw import types as ligolw_types
 from lal import git_version, iterutils
-from ligo import segments
-from ligo.lw import array as ligolw_array
-from ligo.lw import ligolw
-from ligo.lw import param as ligolw_param
-from ligo.lw import types as ligolw_types
+import igwn_segments as segments
 from scipy.signal import signaltools
 
 __author__ = "Kipp Cannon <kipp.cannon@ligo.org>"
@@ -1206,7 +1206,7 @@ class NDBins(tuple):
     >>> y = NDBins((LogarithmicBins(1, 25, 3), LogarithmicBins(1, 25, 3)))
     >>> x == y
     False
-    >>> from ligo.lw.ligolw import LIGO_LW
+    >>> from igwn_ligolw.ligolw import LIGO_LW
     >>> import sys
     >>> elem = x.to_xml(LIGO_LW())
     >>> elem.write(sys.stdout)	# doctest: +NORMALIZE_WHITESPACE
@@ -1485,7 +1485,7 @@ class NDBins(tuple):
 
 def bins_spanned(bins, seglist):
     """
-    Input is a Bins subclass instance and a ligo.segments.segmentlist
+    Input is a Bins subclass instance and a igwn_segments.segmentlist
     instance.  The output is an array object the length of the binning,
     which each element in the array set to the interval in the
     corresponding bin spanned by the segment list.
@@ -2005,7 +2005,8 @@ class BinnedArray(object):
         """
         elem = cls.get_xml_root(xml, name)
         self = cls(
-            NDBins.from_xml(elem), array=ligolw_array.get_array(elem, "array").array
+            NDBins.from_xml(elem),
+            array=ligolw_array.Array.get_array(elem, "array").array,
         )
         # sanity check
         if self.bins.shape != self.array.shape:
@@ -2491,7 +2492,7 @@ class BinnedLnPDF(BinnedDensity):
     def from_xml(cls, xml, name):
         elem = cls.get_xml_root(xml, name)
         self = super(BinnedLnPDF, cls).from_xml(elem, name)
-        self.norm = ligolw_param.get_pyvalue(elem, "norm")
+        self.norm = ligolw_param.Param.get_param(elem, "norm")
         return self
 
 
