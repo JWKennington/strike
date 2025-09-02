@@ -1150,7 +1150,7 @@ class TestRateBinList:
         mock_xml = Mock()
 
         # Create test data that matches the expected format
-        # Lines 502-504: (start, stop, count) tuples from ligolw_array.get_array()
+        # Lines 502-504: (start, stop, count) tuples from ligolw_array.Array.get_array()
         test_array_data = np.array(
             [
                 (0.0, 10.0, 5),  # First ratebin: [0,10) with count=5
@@ -1160,18 +1160,19 @@ class TestRateBinList:
             dtype="double",
         )
 
-        # Mock the ligolw_array.get_array() call
+        # Mock the ligolw_array.Array.get_array() call
         mock_array = Mock()
         mock_array.array = test_array_data
 
         with patch(
-            "strike.stats.trigger_rate.ligolw_array.get_array", return_value=mock_array
+            "strike.stats.trigger_rate.ligolw_array.Array.get_array",
+            return_value=mock_array,
         ) as mock_get_array:
             # Test line: return cls(...)
             # Test lines 501-505: the generator expression and ratebin creation
             result = ratebinlist.from_xml(mock_xml, "test_name")
 
-            # Verify ligolw_array.get_array was called with correct parameters
+            # Verify ligolw_array.Array.get_array was called with correct parameters
             mock_get_array.assert_called_once_with(mock_xml, "test_name:ratebinlist")
 
             # Verify the result is a ratebinlist with correct ratebins
@@ -1459,16 +1460,16 @@ class TestTriggerRates:
     def test_from_xml(self):
         """Test from_xml class method"""
         from strike.stats.trigger_rate import triggerrates, ratebinlist, ratebin
-        from ligo.lw import ligolw
+        from igwn_ligolw import ligolw
         from unittest.mock import Mock, patch
 
         # Mock XML document structure
         mock_xml = Mock()
 
         # Mock LIGO_LW element that contains the triggerrates
-        mock_ligo_lw = Mock()
-        mock_ligo_lw.hasAttribute.return_value = True
-        mock_ligo_lw.Name = "test_name:triggerrates"
+        mock_igwn_ligolw = Mock()
+        mock_igwn_ligolw.hasAttribute.return_value = True
+        mock_igwn_ligolw.Name = "test_name:triggerrates"
 
         # Mock Array elements that contain ratebinlists for different instruments
         mock_array_h1 = Mock()
@@ -1484,7 +1485,7 @@ class TestTriggerRates:
         mock_array_v1.Name = "V1:ratebinlist"
 
         # Set up getElementsByTagName for the LIGO_LW element (this is the key fix)
-        mock_ligo_lw.getElementsByTagName.return_value = [
+        mock_igwn_ligolw.getElementsByTagName.return_value = [
             mock_array_h1,
             mock_array_l1,
             mock_array_v1,
@@ -1492,8 +1493,8 @@ class TestTriggerRates:
 
         # Test lines 595-600: Finding the triggerrates element
         mock_xml.getElementsByTagName.side_effect = lambda tag: {
-            ligolw.LIGO_LW.tagName: [mock_ligo_lw],
-            # This won't be used since we're calling on mock_ligo_lw
+            ligolw.LIGO_LW.tagName: [mock_igwn_ligolw],
+            # This won't be used since we're calling on mock_igwn_ligolw
             ligolw.Array.tagName: [],
         }[tag]
 
@@ -1521,7 +1522,7 @@ class TestTriggerRates:
             mock_xml.getElementsByTagName.assert_any_call(ligolw.LIGO_LW.tagName)
 
             # Test lines 606-610: Finding and parsing instrument keys
-            mock_ligo_lw.getElementsByTagName.assert_called_once_with(
+            mock_igwn_ligolw.getElementsByTagName.assert_called_once_with(
                 ligolw.Array.tagName
             )
 
@@ -1533,9 +1534,9 @@ class TestTriggerRates:
 
             # Verify ratebinlist.from_xml was called for each instrument
             assert mock_from_xml.call_count == 3
-            mock_from_xml.assert_any_call(mock_ligo_lw, "H1")
-            mock_from_xml.assert_any_call(mock_ligo_lw, "L1")
-            mock_from_xml.assert_any_call(mock_ligo_lw, "V1")
+            mock_from_xml.assert_any_call(mock_igwn_ligolw, "H1")
+            mock_from_xml.assert_any_call(mock_igwn_ligolw, "L1")
+            mock_from_xml.assert_any_call(mock_igwn_ligolw, "V1")
 
             # Verify the ratebinlists were properly assigned
             assert result["H1"] is test_h1_ratebinlist

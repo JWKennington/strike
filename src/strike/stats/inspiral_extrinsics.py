@@ -12,7 +12,7 @@ import h5py
 import lal
 import numpy
 import scipy
-from ligo.lw import array as ligolw_array
+from igwn_ligolw import array as ligolw_array
 from scipy import spatial, stats
 from tqdm import tqdm
 
@@ -289,7 +289,7 @@ class NumeratorSNRCHIPDF(rate.BinnedLnPDF):  # type: ignore[name-defined]
     def from_xml(cls, xml, name):
         xml = cls.get_xml_root(xml, name)
         self = super(rate.BinnedLnPDF, cls).from_xml(xml, name)
-        self.norm = ligolw_array.get_array(xml, "norm").array
+        self.norm = ligolw_array.Array.get_array(xml, "norm").array
         return self
 
 

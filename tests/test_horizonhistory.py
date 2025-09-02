@@ -718,7 +718,7 @@ class TestNearestLeafTree:
         assert xml_element.getAttribute("Name") == "H1:nearestleaftree:array"
         assert xml_element.getAttribute("Type") == "real_8"
 
-    @mock.patch("strike.stats.horizonhistory.ligolw_array.get_array")
+    @mock.patch("strike.stats.horizonhistory.ligolw_array.Array.get_array")
     def test_from_xml(self, mock_get_array):
         """Test XML deserialization"""
         # Mock the array object with the expected structure
@@ -1618,7 +1618,7 @@ class TestHorizonHistories:
             mock_from_xml.assert_called_once_with(mock_horizonhistories, "H1:subsystem")
 
     # FIXME
-    # @mock.patch("strike.stats.horizonhistory.ligolw_array.get_array")
+    # @mock.patch("strike.stats.horizonhistory.ligolw_array.Array.get_array")
     # def test_from_xml(self, mock_get_array):
     #     """Test from_xml method"""
     #     mock_tree = mock.Mock()

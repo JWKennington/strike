@@ -29,8 +29,8 @@ import math
 import random
 
 import numpy
-from ligo.lw import array as ligolw_array
-from ligo.lw import ligolw
+from igwn_ligolw import array as ligolw_array
+from igwn_ligolw import ligolw
 
 __all__ = ["NearestLeafTree", "HorizonHistories"]
 
@@ -406,7 +406,10 @@ class NearestLeafTree(object):
     @classmethod
     def from_xml(cls, xml, name):
         return cls(
-            map(tuple, ligolw_array.get_array(xml, f"{name}:nearestleaftree").array[:])
+            map(
+                tuple,
+                ligolw_array.Array.get_array(xml, f"{name}:nearestleaftree").array[:],
+            )
         )
 
     def to_xml(self, name):

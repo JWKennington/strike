@@ -8,7 +8,7 @@ import pathlib
 import numpy as np
 import pytest
 
-from ligo import segments
+import igwn_segments as segments
 
 from strike.stats.trigger_rate import ratebin, ratebinlist, triggerrates
 
@@ -365,14 +365,21 @@ class TestPFactor:
     def test_from_xml_with_string_template_ids(self, mock_array, mock_param):
         """Test from_xml with string template_ids for backward compatibility"""
         mock_xml = mock.Mock()
-        mock_array.get_array.side_effect = ValueError("not found")
-        mock_param.get_pyvalue.side_effect = lambda xml, key: {
-            "delta_t": 0.005,
-            "template_ids": "1,2,3",
-            "instruments": "H1,L1",
-            "min_instruments": 1,
-            "idq_file": None,
-        }[key]
+        mock_array.Array.get_array.side_effect = ValueError("not found")
+
+        def mock_get_param(xml, key):
+            mock_param_tmp = mock.Mock()
+            if key == "idq_file":
+                raise ValueError("idq_file not found")
+            mock_param_tmp.value = {
+                "delta_t": 0.005,
+                "template_ids": "1,2,3",
+                "instruments": "H1,L1",
+                "min_instruments": 1,
+            }.get(key)
+            return mock_param_tmp
+
+        mock_param.Param.get_param.side_effect = mock_get_param
 
         with mock.patch.object(PFactor, "get_xml_root", return_value=mock_xml):
             result = PFactor.from_xml(mock_xml, "test")
@@ -383,21 +390,23 @@ class TestPFactor:
     def test_from_xml_without_idq_file(self, mock_array, mock_param):
         """Test from_xml without idq_file for backward compatibility"""
         mock_xml = mock.Mock()
-        mock_array.get_array.side_effect = lambda xml, key: {
+        mock_array.Array.get_array.side_effect = lambda xml, key: {
             "template_ids": np.array([1, 2, 3]),
         }.get(key, ValueError("not found"))
 
-        def mock_get_pyvalue(xml, key):
+        def mock_get_param(xml, key):
+            mock_param_tmp = mock.Mock()
             if key == "idq_file":
                 raise ValueError("idq_file not found")
-            return {
+            mock_param_tmp.value = {
                 "delta_t": 0.005,
                 "template_ids": "1,2,3",
                 "instruments": "H1,L1",
                 "min_instruments": 1,
             }.get(key)
+            return mock_param_tmp
 
-        mock_param.get_pyvalue.side_effect = mock_get_pyvalue
+        mock_param.Param.get_param.side_effect = mock_get_param
 
         with mock.patch.object(PFactor, "get_xml_root", return_value=mock_xml):
             result = PFactor.from_xml(mock_xml, "test")
@@ -635,16 +644,24 @@ class TestPOfTemplate:
         # NOTE : the class variable population_model needs to be initialized to None
         P_of_Template.population_model = None
         mock_xml = mock.Mock()
-        mock_array.get_array.side_effect = ValueError("not found")
-        mock_param.get_pyvalue.side_effect = lambda xml, key: {
-            "delta_t": 0.005,
-            "template_ids": "1,2,3",
-            "instruments": "H1,L1",
-            "min_instruments": 1,
-            "idq_file": None,
-            "population_model_file": "model.h5",
-            "counts_by_template_id": "10,20,30",
-        }[key]
+        mock_array.Array.get_array.side_effect = ValueError("not found")
+
+        def mock_get_param(xml, key):
+            mock_param_tmp = mock.Mock()
+            if key == "idq_file":
+                raise ValueError("idq_file not found")
+            mock_param_tmp.value = {
+                "delta_t": 0.005,
+                "template_ids": "1,2,3",
+                "instruments": "H1,L1",
+                "min_instruments": 1,
+                "idq_file": None,
+                "population_model_file": "model.h5",
+                "counts_by_template_id": "10,20,30",
+            }.get(key)
+            return mock_param_tmp
+
+        mock_param.Param.get_param.side_effect = mock_get_param
 
         with mock.patch.object(P_of_Template, "get_xml_root", return_value=mock_xml):
             with mock.patch(
@@ -663,17 +680,23 @@ class TestPOfTemplate:
         mock_xml = mock.Mock()
         mock_counts_by_template_id = mock.Mock()
         mock_counts_by_template_id.array = np.array([10, 20, 30])
-        mock_array.get_array.side_effect = lambda xml, key: {
+        mock_array.Array.get_array.side_effect = lambda xml, key: {
             "counts_by_template_id": mock_counts_by_template_id,
             "template_ids": np.array([1, 2, 3]),
         }[key]
-        mock_param.get_pyvalue.side_effect = lambda xml, key: {
-            "delta_t": 0.005,
-            "instruments": "H1,L1",
-            "min_instruments": 1,
-            "idq_file": None,
-            "population_model_file": "model.h5",
-        }[key]
+
+        def mock_get_param(xml, key):
+            mock_param_tmp = mock.Mock()
+            mock_param_tmp.value = {
+                "delta_t": 0.005,
+                "instruments": "H1,L1",
+                "min_instruments": 1,
+                "idq_file": None,
+                "population_model_file": "model.h5",
+            }.get(key)
+            return mock_param_tmp
+
+        mock_param.Param.get_param.side_effect = mock_get_param
 
         with mock.patch.object(P_of_Template, "get_xml_root", return_value=mock_xml):
             with mock.patch(
@@ -823,13 +846,20 @@ class TestPOfTref:
     ):
         """Test from_xml with JSON horizon factors"""
         mock_xml = mock.Mock()
-        mock_param.get_pyvalue.side_effect = lambda xml, key: {
-            "horizon_factors": '{"H1": {"1": 1.0, "2": 2.0, "3": 3.0}}',
-            "delta_t": 0.005,
-            "min_instruments": 1,
-        }.get(key)
+
+        def mock_get_param(xml, key):
+            mock_param_tmp = mock.Mock()
+            mock_param_tmp.value = {
+                "horizon_factors": '{"H1": {"1": 1.0, "2": 2.0, "3": 3.0}}',
+                "delta_t": 0.005,
+                "min_instruments": 1,
+            }.get(key)
+            return mock_param_tmp
+
+        mock_param.Param.get_param.side_effect = mock_get_param
+
         mock_json.loads.return_value = {"H1": {"1": 1.0, "2": 2.0, "3": 3.0}}
-        mock_array.get_array.side_effect = lambda xml, key: {
+        mock_array.Array.get_array.side_effect = lambda xml, key: {
             "template_ids": np.array([1, 2, 3]),
         }.get(key)
         mock_instrument.get.return_value = frozenset(["H1", "L1"])
@@ -910,7 +940,7 @@ class TestPOfTref:
             )
 
         # Create proper segment objects
-        from ligo import segments
+        import igwn_segments as segments
 
         seg_h1 = segments.segment(1000, 1010)
         seg_l1 = segments.segment(1000, 1010)
@@ -957,16 +987,22 @@ class TestPOfTref:
         mock_xml = mock.Mock()
 
         with mock.patch(
-            "strike.stats.likelihood_ratio.ligolw_param.get_pyvalue"
+            "strike.stats.likelihood_ratio.ligolw_param.Param.get_param"
         ) as mock_param:
-            mock_param.side_effect = lambda xml, key: {
-                "horizon_factors": None,
-                "delta_t": 0.005,
-                "min_instruments": 1,
-            }.get(key)
+
+            def mock_get_param(xml, key):
+                mock_param_tmp = mock.Mock()
+                mock_param_tmp.value = {
+                    "horizon_factors": None,
+                    "delta_t": 0.005,
+                    "min_instruments": 1,
+                }.get(key)
+                return mock_param_tmp
+
+            mock_param.side_effect = mock_get_param
 
             with mock.patch(
-                "strike.stats.likelihood_ratio.ligolw_array.get_array"
+                "strike.stats.likelihood_ratio.ligolw_array.Array.get_array"
             ) as mock_array:
                 mock_array.side_effect = lambda xml, key: {
                     "template_ids": np.array([1, 2, 3]),
@@ -1739,14 +1775,16 @@ class TestPOfDtDphi:
 
         with mock.patch.object(PFactor, "from_xml") as mock_super_from_xml:
             with mock.patch(
-                "strike.stats.likelihood_ratio.ligolw_param.get_pyvalue"
+                "strike.stats.likelihood_ratio.ligolw_param.Param.get_param"
             ) as mock_param:
                 # Create a real instance instead of using mock.__dict__
                 result_instance = P_of_dt_dphi_given_tref_Template(
                     **self.default_kwargs
                 )
                 mock_super_from_xml.return_value = result_instance
-                mock_param.return_value = "loaded_file.h5"
+                mock_get_param = mock.Mock()
+                mock_get_param.value = "loaded_file.h5"
+                mock_param.return_value = mock_get_param
 
                 result = P_of_dt_dphi_given_tref_Template.from_xml(mock_xml, "test")
 
@@ -2777,8 +2815,8 @@ class TestPOfSNRChisq:
     @mock.patch(
         "strike.stats.likelihood_ratio.lsctables.instrumentsproperty.get"  # noqa: E501
     )
-    @mock.patch("strike.stats.likelihood_ratio.ligolw_array.get_array")
-    @mock.patch("strike.stats.likelihood_ratio.ligolw_param.get_pyvalue")
+    @mock.patch("strike.stats.likelihood_ratio.ligolw_array.Array.get_array")
+    @mock.patch("strike.stats.likelihood_ratio.ligolw_param.Param.get_param")
     @mock.patch(
         "strike.stats.likelihood_ratio.inspiral_extrinsics."
         "NumeratorSNRCHIPDF.from_xml"
@@ -2799,10 +2837,11 @@ class TestPOfSNRChisq:
         mock_noiselnpdf.return_value = mock.Mock()
         mock_signallnpdf.return_value = mock.Mock()
 
-        def mock_get_pyvalue(xml, key):
+        def mock_get_param(xml, key):
+            mock_param_tmp = mock.Mock()
             if key == "use_combochisq":
                 raise ValueError("Parameter not found")
-            return {
+            mock_param_tmp.value = {
                 "chi2_over_snr2_min": 1e-6,
                 "chi2_over_snr2_max": 1e2,
                 "chi_bin_min": 1e-6,
@@ -2811,8 +2850,9 @@ class TestPOfSNRChisq:
                 "delta_t": 0.005,
                 "min_instruments": 1,
             }.get(key, "default_value")
+            return mock_param_tmp
 
-        mock_param.side_effect = mock_get_pyvalue
+        mock_param.side_effect = mock_get_param
 
         mock_subarray = mock.Mock()
         mock_subarray.array = np.array([1, 2, 3])
@@ -2837,8 +2877,8 @@ class TestPOfSNRChisq:
 
     @mock.patch("strike.stats.rate.BinnedArray.get_xml_root")
     @mock.patch("strike.stats.likelihood_ratio.lsctables.instrumentsproperty.get")
-    @mock.patch("strike.stats.likelihood_ratio.ligolw_array.get_array")
-    @mock.patch("strike.stats.likelihood_ratio.ligolw_param.get_pyvalue")
+    @mock.patch("strike.stats.likelihood_ratio.ligolw_array.Array.get_array")
+    @mock.patch("strike.stats.likelihood_ratio.ligolw_param.Param.get_param")
     @mock.patch(
         "strike.stats.likelihood_ratio.inspiral_extrinsics.NumeratorSNRCHIPDF.from_xml"
     )
@@ -2858,7 +2898,7 @@ class TestPOfSNRChisq:
         mock_noiselnpdf.return_value = mock.Mock()
         mock_signallnpdf.return_value = mock.Mock()
 
-        def mock_get_pyvalue(xml, key):
+        def mock_get_param(xml, key):
             # Simulate missing parameters by raising ValueError
             if key in [
                 "chi2_over_snr2_min",
@@ -2868,14 +2908,16 @@ class TestPOfSNRChisq:
                 "chi_bin_num",
             ]:
                 raise ValueError(f"Parameter {key} not found")
-            return {
+            mock_param_tmp = mock.Mock()
+            mock_param_tmp.value = {
                 "delta_t": 0.005,
                 "min_instruments": 1,
                 "use_combochisq": False,
                 "template_ids": "1,2,3",
             }.get(key, "default_value")
+            return mock_param_tmp
 
-        mock_param.side_effect = mock_get_pyvalue
+        mock_param.side_effect = mock_get_param
 
         def mock_get_array(xml, key):
             mock_subarray = mock.Mock()
@@ -2920,8 +2962,8 @@ class TestPOfSNRChisq:
     @mock.patch("sys.stderr", new_callable=mock.Mock)
     @mock.patch("strike.stats.rate.BinnedArray.get_xml_root")
     @mock.patch("strike.stats.likelihood_ratio.lsctables.instrumentsproperty.get")
-    @mock.patch("strike.stats.likelihood_ratio.ligolw_array.get_array")
-    @mock.patch("strike.stats.likelihood_ratio.ligolw_param.get_pyvalue")
+    @mock.patch("strike.stats.likelihood_ratio.ligolw_array.Array.get_array")
+    @mock.patch("strike.stats.likelihood_ratio.ligolw_param.Param.get_param")
     @mock.patch(
         "strike.stats.likelihood_ratio.inspiral_extrinsics."
         "NumeratorSNRCHIPDF.from_xml"
@@ -2943,8 +2985,9 @@ class TestPOfSNRChisq:
         mock_noiselnpdf.return_value = mock.Mock()
         mock_signallnpdf.return_value = mock.Mock()
 
-        def mock_get_pyvalue(xml, key):
-            return {
+        def mock_get_param(xml, key):
+            mock_param_tmp = mock.Mock()
+            mock_param_tmp.value = {
                 "chi2_over_snr2_min": 1e-6,
                 "chi2_over_snr2_max": 1e2,
                 "chi_bin_min": 1e-6,
@@ -2955,8 +2998,9 @@ class TestPOfSNRChisq:
                 "use_combochisq": False,
                 "template_ids": "1,2,3",
             }.get(key, "default_value")
+            return mock_param_tmp
 
-        mock_param.side_effect = mock_get_pyvalue
+        mock_param.side_effect = mock_get_param
 
         mock_subarray = mock.Mock()
         mock_subarray.array = np.array([1, 2, 3])
@@ -3005,9 +3049,9 @@ class TestPOfSNRChisq:
             )
 
     @mock.patch("strike.stats.rate.BinnedArray.get_xml_root")
-    @mock.patch("strike.stats.likelihood_ratio.ligolw_array.get_array")
+    @mock.patch("strike.stats.likelihood_ratio.ligolw_array.Array.get_array")
     @mock.patch("strike.stats.likelihood_ratio.lsctables.instrumentsproperty.get")
-    @mock.patch("strike.stats.likelihood_ratio.ligolw_param.get_pyvalue")
+    @mock.patch("strike.stats.likelihood_ratio.ligolw_param.Param.get_param")
     @mock.patch(
         "strike.stats.likelihood_ratio.inspiral_extrinsics."
         "NumeratorSNRCHIPDF.from_xml"
@@ -3031,8 +3075,9 @@ class TestPOfSNRChisq:
         mock_noiselnpdf.return_value = mock.Mock()
         mock_signallnpdf.return_value = mock.Mock()
 
-        def mock_get_pyvalue(xml, key):
-            return {
+        def mock_get_param(xml, key):
+            mock_param_tmp = mock.Mock()
+            mock_param_tmp.value = {
                 "chi2_over_snr2_min": 1e-6,
                 "chi2_over_snr2_max": 1e2,
                 "chi_bin_min": 1e-6,
@@ -3042,8 +3087,9 @@ class TestPOfSNRChisq:
                 "min_instruments": 1,
                 "use_combochisq": False,
             }.get(key, "default_value")
+            return mock_param_tmp
 
-        mock_param.side_effect = mock_get_pyvalue
+        mock_param.side_effect = mock_get_param
 
         mock_subarray = mock.Mock()
         mock_subarray.array = np.array([1, 2, 3])
@@ -3622,10 +3668,10 @@ class TestPOfPhiref:
             assert result.min_instruments == 1
             assert result.delta_t == 0.005
 
-    def test_ligo_lw_default_name_attribute(self):
-        """Test that ligo_lw_default_name is set correctly"""
+    def test_igwn_ligolw_default_name_attribute(self):
+        """Test that igwn_ligolw_default_name is set correctly"""
         assert (
-            P_of_phiref_given_SNR_chisq_tref_dt_dphi_Template.ligo_lw_default_name
+            P_of_phiref_given_SNR_chisq_tref_dt_dphi_Template.igwn_ligolw_default_name
             == "P_of_phiref_given_SNR_chisq_tref_dt_dphi_Template"
         )
 
@@ -3640,7 +3686,8 @@ class TestPOfPhiref:
         """Test class attributes are correctly set"""
         # Test class-level attribute
         assert hasattr(
-            P_of_phiref_given_SNR_chisq_tref_dt_dphi_Template, "ligo_lw_default_name"
+            P_of_phiref_given_SNR_chisq_tref_dt_dphi_Template,
+            "igwn_ligolw_default_name",
         )
         assert hasattr(P_of_phiref_given_SNR_chisq_tref_dt_dphi_Template, "coinc_rates")
 
@@ -4517,8 +4564,8 @@ class TestLnLRDensity:
 
                 assert result is mock_elem
 
-    def test_get_xml_root_ligo_lw_name_suffix_usage(self):
-        """Test get_xml_root uses ligo_lw_name_suffix correctly"""
+    def test_get_xml_root_igwn_ligolw_name_suffix_usage(self):
+        """Test get_xml_root uses igwn_ligolw_name_suffix correctly"""
         mock_xml = mock.Mock()
 
         mock_elem = mock.Mock()
@@ -4529,8 +4576,10 @@ class TestLnLRDensity:
         with mock.patch("strike.stats.likelihood_ratio.ligolw") as mock_ligolw:
             mock_ligolw.LIGO_LW.tagName = "LIGO_LW"
 
-            # Mock the ligo_lw_name_suffix attribute
-            with mock.patch.object(LnLRDensity, "ligo_lw_name_suffix", "TestSuffix"):
+            # Mock the igwn_ligolw_name_suffix attribute
+            with mock.patch.object(
+                LnLRDensity, "igwn_ligolw_name_suffix", "TestSuffix"
+            ):
                 result = LnLRDensity.get_xml_root(mock_xml, "custom_name")
 
                 assert result is mock_elem

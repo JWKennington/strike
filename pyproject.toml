@@ -17,13 +17,12 @@ dependencies = [
     "h5py",
     "matplotlib",
     "numpy",
-    "python-ligo-lw",
     "igwn-ligolw",
     "scipy",
     "tqdm",
     "healpy",
 ]
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 authors = [
     { name="Leo Tsukada", email="leo.tsukada@ligo.org" },
     { name = "Chad Hanna", email = "crh184@psu.edu" },

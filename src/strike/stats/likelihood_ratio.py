@@ -30,12 +30,12 @@ from collections import OrderedDict, defaultdict
 from typing import Optional
 
 import numpy
-from ligo import segments
-from ligo.lw import array as ligolw_array
-from ligo.lw import ligolw, lsctables
-from ligo.lw import param as ligolw_param
-from ligo.lw import utils as ligolw_utils
-from ligo.lw.utils import process as ligolw_process
+from igwn_ligolw import array as ligolw_array
+from igwn_ligolw import ligolw, lsctables
+from igwn_ligolw import param as ligolw_param
+from igwn_ligolw import utils as ligolw_utils
+from igwn_ligolw.utils import process as ligolw_process
+import igwn_segments as segments
 from scipy import interpolate, stats
 from scipy.stats import binom
 from tqdm import tqdm
@@ -120,7 +120,7 @@ class PFactor(object):
     NOTE this is just a base class and cannot be used as is.
     """
 
-    ligo_lw_default_name = "PFactor"
+    igwn_ligolw_default_name = "PFactor"
 
     # NOTE : define this as a class attribute and inialize it as None so that
     # its subclasses can inherit it. During __init__, "class" will be
@@ -271,7 +271,7 @@ class PFactor(object):
         return {}
 
     def to_xml(self, name=LIGOLW_BASE_NAME):
-        xml = ligolw.LIGO_LW({"Name": f"{self.ligo_lw_default_name}:{name}"})
+        xml = ligolw.LIGO_LW({"Name": f"{self.igwn_ligolw_default_name}:{name}"})
         xml.appendChild(ligolw_param.Param.from_pyvalue("delta_t", self.delta_t))
         xml.appendChild(
             ligolw_array.Array.build(
@@ -300,7 +300,7 @@ class PFactor(object):
         .from_xml() method to find the root element of the XML
         serialization.
         """
-        name = f"{cls.ligo_lw_default_name}:{name}"
+        name = f"{cls.igwn_ligolw_default_name}:{name}"
         xml = [
             elem
             for elem in xml.getElementsByTagName(ligolw.LIGO_LW.tagName)
@@ -316,31 +316,31 @@ class PFactor(object):
     @classmethod
     def from_xml(cls, xml, name):
         xml = cls.get_xml_root(xml, name)
-        delta_t = ligolw_param.get_pyvalue(xml, "delta_t")
+        delta_t = ligolw_param.Param.get_param(xml, "delta_t").value
         try:
-            template_ids = ligolw_array.get_array(xml, "template_ids")
+            template_ids = ligolw_array.Array.get_array(xml, "template_ids")
             if template_ids is not None:
                 template_ids = numpy.sort(template_ids)
         except ValueError:
             # for backward compatibility with old file format with
             # template_ids stored as a single string
-            template_ids = ligolw_param.get_pyvalue(xml, "template_ids")
+            template_ids = ligolw_param.Param.get_param(xml, "template_ids").value
             if template_ids is not None:
                 template_ids = numpy.sort(
                     list(
                         frozenset(
                             map(
                                 int,
-                                ligolw_param.get_pyvalue(xml, "template_ids").split(
-                                    ","
-                                ),
+                                ligolw_param.Param.get_param(
+                                    xml, "template_ids"
+                                ).value.split(","),
                             )
                         )
                     )
                 )
         template_ids.flags.writeable = False
         try:
-            idq_file = ligolw_param.get_pyvalue(xml, "idq_file")
+            idq_file = ligolw_param.Param.get_param(xml, "idq_file").value
         except ValueError as e:
             print("idq file not found", e, file=sys.stderr)
             idq_file = None
@@ -348,12 +348,12 @@ class PFactor(object):
             delta_t=delta_t,
             template_ids=template_ids,
             instruments=lsctables.instrumentsproperty.get(
-                ligolw_param.get_pyvalue(xml, "instruments")
+                ligolw_param.Param.get_param(xml, "instruments").value
             ),
-            min_instruments=ligolw_param.get_pyvalue(xml, "min_instruments"),
+            min_instruments=ligolw_param.Param.get_param(xml, "min_instruments").value,
             idq_file=idq_file,
         )
-        print(f"Parsing {self.ligo_lw_default_name} class")
+        print(f"Parsing {self.igwn_ligolw_default_name} class")
         return self
 
     @classmethod
@@ -365,12 +365,14 @@ class PFactor(object):
             min_instruments=rankingstat_gstlal.min_instruments,
             idq_file=rankingstat_gstlal.numerator.idq_file,
         )
-        print(f"Parsing {self.ligo_lw_default_name} class from GstLAL's RankingStat")
+        print(
+            f"Parsing {self.igwn_ligolw_default_name} class from GstLAL's RankingStat"
+        )
         return self
 
 
 class P_of_Template(PFactor):
-    ligo_lw_default_name = "P_of_Template"
+    igwn_ligolw_default_name = "P_of_Template"
 
     population_model = None
 
@@ -578,19 +580,21 @@ class P_of_Template(PFactor):
     @classmethod
     def from_xml(cls, xml, name=LIGOLW_BASE_NAME):
         self = super().from_xml(xml, name)
-        self.population_model_file = ligolw_param.get_pyvalue(
+        self.population_model_file = ligolw_param.Param.get_param(
             xml, "population_model_file"
-        )
+        ).value
         try:
-            counts_by_template_id = ligolw_array.get_array(xml, "counts_by_template_id")
+            counts_by_template_id = ligolw_array.Array.get_array(
+                xml, "counts_by_template_id"
+            )
             if self.template_ids is not None and counts_by_template_id is not None:
                 counts_by_template_id = counts_by_template_id.array
         except ValueError:
             # for backward compatibility with old file format with
             # counts_by_template_ids stored as a single string
-            counts_by_template_id = ligolw_param.get_pyvalue(
+            counts_by_template_id = ligolw_param.Param.get_param(
                 xml, "counts_by_template_id"
-            )
+            ).value
             if self.template_ids is not None and counts_by_template_id is not None:
                 counts_by_template_id = counts_by_template_id.split(",")
         assert len(counts_by_template_id) == len(self.template_ids)
@@ -614,7 +618,7 @@ class P_of_Template(PFactor):
 
 
 class P_of_tref_given_Template(PFactor):
-    ligo_lw_default_name = "P_of_tref_given_Template"
+    igwn_ligolw_default_name = "P_of_tref_given_Template"
 
     # Type hints for attributes set by @initializer
     triggerrates: Optional["trigger_rate.triggerrates"]
@@ -800,7 +804,7 @@ class P_of_tref_given_Template(PFactor):
             xml, "horizon_history"
         )
         # FIXME this should be removed once there are not legacy files
-        horizon_factors = ligolw_param.get_pyvalue(xml, "horizon_factors")
+        horizon_factors = ligolw_param.Param.get_param(xml, "horizon_factors").value
         if horizon_factors is not None:
             # FIXME, how do we properly decode the json, I assume something in
             # ligolw can do this?
@@ -884,7 +888,7 @@ class P_of_tref_given_Template(PFactor):
 
 
 class P_of_ifos_given_tref(PFactor):
-    ligo_lw_default_name = "P_of_ifos_given_tref"
+    igwn_ligolw_default_name = "P_of_ifos_given_tref"
 
     p_of_ifos: dict = {}
 
@@ -1029,7 +1033,7 @@ class P_of_ifos_given_tref(PFactor):
 
 
 class P_of_dt_dphi_given_tref_Template(PFactor):
-    ligo_lw_default_name = "P_of_dt_dphi_given_tref_Template"
+    igwn_ligolw_default_name = "P_of_dt_dphi_given_tref_Template"
 
     time_phase_snr = None
 
@@ -1244,7 +1248,7 @@ class P_of_dt_dphi_given_tref_Template(PFactor):
     @classmethod
     def from_xml(cls, xml, name=LIGOLW_BASE_NAME):
         self = super(P_of_dt_dphi_given_tref_Template, cls).from_xml(xml, name)
-        dtdphi_file = ligolw_param.get_pyvalue(xml, "dtdphi_file")
+        dtdphi_file = ligolw_param.Param.get_param(xml, "dtdphi_file").value
         self.dtdphi_file = dtdphi_file
         self = cls(**(self.__dict__))
         return self
@@ -1260,7 +1264,7 @@ class P_of_dt_dphi_given_tref_Template(PFactor):
 
 
 class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
-    ligo_lw_default_name = "P_of_SNR_chisq_given_dt_dphi_tref_Template"
+    igwn_ligolw_default_name = "P_of_SNR_chisq_given_dt_dphi_tref_Template"
 
     #
     # range of SNRs covered by this object
@@ -2031,7 +2035,7 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
             "chi_bin_num",
         ]:
             try:
-                value = ligolw_param.get_pyvalue(xml, attr)
+                value = ligolw_param.Param.get_param(xml, attr).value
             except ValueError:
                 # NOTE: This might silently do the wrong thing. However, at the
                 # time this change was introduced, every LR file created was using
@@ -2041,7 +2045,7 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
             setattr(self, attr, value)
         try:
             elem = rate.BinnedArray.get_xml_root(xml, "remove_counts_times")
-            self.remove_counts_times = ligolw_array.get_array(
+            self.remove_counts_times = ligolw_array.Array.get_array(
                 elem, "array"
             ).array.tolist()
         except ValueError:
@@ -2054,13 +2058,15 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
                     elem = rate.BinnedArray.get_xml_root(
                         xml, ifo + f"_count_tracker_{chi_type}_gps"
                     )
-                    ct_gpstimes[ifo] = ligolw_array.get_array(elem, "array").array
+                    ct_gpstimes[ifo] = ligolw_array.Array.get_array(elem, "array").array
                     for gps_time in ct_gpstimes[ifo]:
                         elem = rate.BinnedArray.get_xml_root(
                             xml,
                             ifo + "_" + str(gps_time) + f"_count_tracker_{chi_type}",
                         )
-                        ct[ifo][gps_time] = ligolw_array.get_array(elem, "array").array
+                        ct[ifo][gps_time] = ligolw_array.Array.get_array(
+                            elem, "array"
+                        ).array
                 except ValueError:
                     print(
                         f"No count_tracker data to load for ifo: {ifo} {chi_type}",
@@ -2068,7 +2074,9 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
                     )
             setattr(self, f"count_tracker_{chi_type}", ct)
         try:
-            self.use_bankchisq = bool(ligolw_param.get_pyvalue(xml, "use_combochisq"))
+            self.use_bankchisq = bool(
+                ligolw_param.Param.get_param(xml, "use_combochisq").value
+            )
         except ValueError:
             # FIXME : remove this try/except when we are confident all files
             # contain the use_bankchisq attribute
@@ -2207,7 +2215,7 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
 
 
 class P_of_phiref_given_SNR_chisq_tref_dt_dphi_Template(PFactor):
-    ligo_lw_default_name = "P_of_phiref_given_SNR_chisq_tref_dt_dphi_Template"
+    igwn_ligolw_default_name = "P_of_phiref_given_SNR_chisq_tref_dt_dphi_Template"
 
     # NOTE : this decorator automatically set all the arguments in __init__()
     # as its attributes.
@@ -2279,7 +2287,7 @@ class LnLRDensity(object):
         "P_of_phiref": P_of_phiref_given_SNR_chisq_tref_dt_dphi_Template,
     }
 
-    ligo_lw_name_suffix = "strike_lnlrdensity"
+    igwn_ligolw_name_suffix = "strike_lnlrdensity"
 
     # NOTE : this decorator automatically set all the arguments in __init__()
     # as its attributes.
@@ -2389,7 +2397,7 @@ class LnLRDensity(object):
         return lnPs if terms_dict else lnPs["total"]
 
     def to_xml(self, name=LIGOLW_BASE_NAME):
-        xml = ligolw.LIGO_LW({"Name": f"{self.ligo_lw_name_suffix}:{name}"})
+        xml = ligolw.LIGO_LW({"Name": f"{self.igwn_ligolw_name_suffix}:{name}"})
         for _, c in self.terms.items():
             xml.appendChild(c.to_xml(name=name))
         return xml
@@ -2401,7 +2409,7 @@ class LnLRDensity(object):
         .from_xml() method to find the root element of the XML
         serialization.
         """
-        name = f"{cls.ligo_lw_name_suffix}:{name}"
+        name = f"{cls.igwn_ligolw_name_suffix}:{name}"
         xml = [
             elem
             for elem in xml.getElementsByTagName(ligolw.LIGO_LW.tagName)
@@ -2482,7 +2490,7 @@ def kwarggen(
 class LnLikelihoodRatio(
     snglcoinc.LnLikelihoodRatioMixin, LnLRDensity
 ):  # type: ignore[name-defined]
-    ligo_lw_name_suffix = "strike_lnlikelihoodratio"
+    igwn_ligolw_name_suffix = "strike_lnlikelihoodratio"
 
     # Type annotations for attributes set by @initializer
     snr_chisq_lnpdf_noise: dict
@@ -2907,7 +2915,7 @@ class LnLikelihoodRatio(
         .from_xml() method to find the root element of the XML
         serialization.
         """
-        name = f"{cls.ligo_lw_name_suffix}:{name}"
+        name = f"{cls.igwn_ligolw_name_suffix}:{name}"
         xml = [
             elem
             for elem in xml.getElementsByTagName(ligolw.LIGO_LW.tagName)
@@ -2983,7 +2991,7 @@ class LnLikelihoodRatio(
         Serialize this RankingStat object to an XML fragment and
         return the root element of the resulting XML tree.
         """
-        xml = ligolw.LIGO_LW({"Name": f"{self.ligo_lw_name_suffix}:{name}"})
+        xml = ligolw.LIGO_LW({"Name": f"{self.igwn_ligolw_name_suffix}:{name}"})
         xml.appendChild(super().to_xml(name=name))
         return xml
 
