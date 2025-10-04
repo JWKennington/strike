@@ -29,13 +29,13 @@ import warnings
 from collections import OrderedDict, defaultdict
 from typing import Optional
 
+import igwn_segments as segments
 import numpy
 from igwn_ligolw import array as ligolw_array
 from igwn_ligolw import ligolw, lsctables
 from igwn_ligolw import param as ligolw_param
 from igwn_ligolw import utils as ligolw_utils
 from igwn_ligolw.utils import process as ligolw_process
-import igwn_segments as segments
 from scipy import interpolate, stats
 from scipy.stats import binom
 from tqdm import tqdm

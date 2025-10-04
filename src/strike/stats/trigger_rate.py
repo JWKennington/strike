@@ -17,10 +17,10 @@ import math
 import random
 from bisect import bisect_right
 
+import igwn_segments as segments
 import numpy
 from igwn_ligolw import array as ligolw_array
 from igwn_ligolw import ligolw
-import igwn_segments as segments
 
 __all__ = ["ratebin", "ratebinlist", "triggerrates"]
 

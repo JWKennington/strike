@@ -64,13 +64,13 @@ else:
 	# replacements are provided below
 	pass
 """
+import igwn_segments as segments
 import lal
 from igwn_ligolw import array as ligolw_array
 from igwn_ligolw import ligolw
 from igwn_ligolw import param as ligolw_param
 from igwn_ligolw import types as ligolw_types
 from lal import git_version, iterutils
-import igwn_segments as segments
 from scipy.signal import signaltools
 
 __author__ = "Kipp Cannon <kipp.cannon@ligo.org>"
