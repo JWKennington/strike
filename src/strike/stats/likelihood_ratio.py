@@ -322,7 +322,7 @@ class PFactor(object):
             if template_ids_arr is not None:
                 # Array.get_array() may return an Array object with .array attribute
                 # or a numpy array directly. Handle both cases.
-                if hasattr(template_ids_arr, 'array'):
+                if hasattr(template_ids_arr, "array"):
                     template_ids = numpy.sort(template_ids_arr.array)
                 else:
                     # Ensure it's a 1D array before sorting
@@ -338,7 +338,9 @@ class PFactor(object):
             # for backward compatibility with old file format with
             # template_ids stored as a single string
             try:
-                template_ids_param = ligolw_param.Param.get_param(xml, "template_ids").value
+                template_ids_param = ligolw_param.Param.get_param(
+                    xml, "template_ids"
+                ).value
                 if template_ids_param is not None:
                     template_ids = numpy.sort(
                         list(
@@ -2415,7 +2417,8 @@ class LnLRDensity(object):
         return lnPs if terms_dict else lnPs["total"]
 
     def to_xml(self, name=LIGOLW_BASE_NAME):
-        # Use the class's own name suffix, not the instance's (which may be from a subclass)
+        # Use the class's own name suffix, not the instance's (which may be
+        # from a subclass)
         xml = ligolw.LIGO_LW({"Name": f"{LnLRDensity.igwn_ligolw_name_suffix}:{name}"})
         for _, c in self.terms.items():
             xml.appendChild(c.to_xml(name=name))
@@ -3011,7 +3014,9 @@ class LnLikelihoodRatio(
         return the root element of the resulting XML tree.
         """
         # Use the class's own name suffix, not the instance's
-        xml = ligolw.LIGO_LW({"Name": f"{LnLikelihoodRatio.igwn_ligolw_name_suffix}:{name}"})
+        xml = ligolw.LIGO_LW(
+            {"Name": f"{LnLikelihoodRatio.igwn_ligolw_name_suffix}:{name}"}
+        )
         xml.appendChild(super().to_xml(name=name))
         return xml
 
