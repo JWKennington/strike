@@ -318,27 +318,45 @@ class PFactor(object):
         xml = cls.get_xml_root(xml, name)
         delta_t = ligolw_param.Param.get_param(xml, "delta_t").value
         try:
-            template_ids = ligolw_array.Array.get_array(xml, "template_ids")
-            if template_ids is not None:
-                template_ids = numpy.sort(template_ids)
-        except ValueError:
+            template_ids_arr = ligolw_array.Array.get_array(xml, "template_ids")
+            if template_ids_arr is not None:
+                # Array.get_array() may return an Array object with .array attribute
+                # or a numpy array directly. Handle both cases.
+                if hasattr(template_ids_arr, 'array'):
+                    template_ids = numpy.sort(template_ids_arr.array)
+                else:
+                    # Ensure it's a 1D array before sorting
+                    template_ids = numpy.asarray(template_ids_arr)
+                    if template_ids.ndim == 0:
+                        # 0-dimensional array (scalar) - convert to 1D array
+                        template_ids = numpy.array([template_ids.item()])
+                    else:
+                        template_ids = numpy.sort(template_ids)
+            else:
+                template_ids = None
+        except (ValueError, AttributeError):
             # for backward compatibility with old file format with
             # template_ids stored as a single string
-            template_ids = ligolw_param.Param.get_param(xml, "template_ids").value
-            if template_ids is not None:
-                template_ids = numpy.sort(
-                    list(
-                        frozenset(
-                            map(
-                                int,
-                                ligolw_param.Param.get_param(
-                                    xml, "template_ids"
-                                ).value.split(","),
+            try:
+                template_ids_param = ligolw_param.Param.get_param(xml, "template_ids").value
+                if template_ids_param is not None:
+                    template_ids = numpy.sort(
+                        list(
+                            frozenset(
+                                map(
+                                    int,
+                                    template_ids_param.split(","),
+                                )
                             )
                         )
                     )
-                )
-        template_ids.flags.writeable = False
+                else:
+                    template_ids = None
+            except ValueError:
+                template_ids = None
+
+        if template_ids is not None:
+            template_ids.flags.writeable = False
         try:
             idq_file = ligolw_param.Param.get_param(xml, "idq_file").value
         except ValueError as e:
@@ -2397,7 +2415,8 @@ class LnLRDensity(object):
         return lnPs if terms_dict else lnPs["total"]
 
     def to_xml(self, name=LIGOLW_BASE_NAME):
-        xml = ligolw.LIGO_LW({"Name": f"{self.igwn_ligolw_name_suffix}:{name}"})
+        # Use the class's own name suffix, not the instance's (which may be from a subclass)
+        xml = ligolw.LIGO_LW({"Name": f"{LnLRDensity.igwn_ligolw_name_suffix}:{name}"})
         for _, c in self.terms.items():
             xml.appendChild(c.to_xml(name=name))
         return xml
@@ -2991,7 +3010,8 @@ class LnLikelihoodRatio(
         Serialize this RankingStat object to an XML fragment and
         return the root element of the resulting XML tree.
         """
-        xml = ligolw.LIGO_LW({"Name": f"{self.igwn_ligolw_name_suffix}:{name}"})
+        # Use the class's own name suffix, not the instance's
+        xml = ligolw.LIGO_LW({"Name": f"{LnLikelihoodRatio.igwn_ligolw_name_suffix}:{name}"})
         xml.appendChild(super().to_xml(name=name))
         return xml
 
@@ -3045,24 +3065,36 @@ class LnLikelihoodRatio(
             return out
 
     def save(self, url, process_name=None, process_params=None, verbose=False):
-        xmldoc = self.to_xml()
+        xml = self.to_xml()
         if process_name is not None and process_params is not None:
+            # register_to_xmldoc requires a Document, not a LIGO_LW element
+            xmldoc = ligolw.Document()
+            xmldoc.appendChild(xml)
             process = ligolw_process.register_to_xmldoc(
                 xmldoc, process_name, process_params
             )
             process.set_end_time_now()
-        ligolw_utils.write_url(xmldoc, url, verbose=verbose)
-        xmldoc.unlink()
+            ligolw_utils.write_url(xmldoc, url, verbose=verbose)
+            xmldoc.unlink()
+        else:
+            ligolw_utils.write_url(xml, url, verbose=verbose)
+            xml.unlink()
 
     def save_fileobj(self, fileobj, process_name=None, process_params=None):
-        xmldoc = self.to_xml()
+        xml = self.to_xml()
         if process_name is not None and process_params is not None:
+            # register_to_xmldoc requires a Document, not a LIGO_LW element
+            xmldoc = ligolw.Document()
+            xmldoc.appendChild(xml)
             process = ligolw_process.register_to_xmldoc(
                 xmldoc, process_name, process_params
             )
             process.set_end_time_now()
-        ligolw_utils.write_fileobj(xmldoc, fileobj)
-        xmldoc.unlink()
+            ligolw_utils.write_fileobj(xmldoc, fileobj)
+            xmldoc.unlink()
+        else:
+            ligolw_utils.write_fileobj(xml, fileobj)
+            xml.unlink()
 
     @classmethod
     def fake(cls, instruments):
