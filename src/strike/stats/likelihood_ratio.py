@@ -320,18 +320,7 @@ class PFactor(object):
         try:
             template_ids_arr = ligolw_array.Array.get_array(xml, "template_ids")
             if template_ids_arr is not None:
-                # Array.get_array() may return an Array object with .array attribute
-                # or a numpy array directly. Handle both cases.
-                if hasattr(template_ids_arr, "array"):
-                    template_ids = numpy.sort(template_ids_arr.array)
-                else:
-                    # Ensure it's a 1D array before sorting
-                    template_ids = numpy.asarray(template_ids_arr)
-                    if template_ids.ndim == 0:
-                        # 0-dimensional array (scalar) - convert to 1D array
-                        template_ids = numpy.array([template_ids.item()])
-                    else:
-                        template_ids = numpy.sort(template_ids)
+                template_ids = numpy.sort(template_ids_arr.array)
             else:
                 template_ids = None
         except (ValueError, AttributeError):
