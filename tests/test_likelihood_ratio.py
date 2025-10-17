@@ -390,8 +390,10 @@ class TestPFactor:
     def test_from_xml_without_idq_file(self, mock_array, mock_param):
         """Test from_xml without idq_file for backward compatibility"""
         mock_xml = mock.Mock()
+        mock_template_ids = mock.Mock()
+        mock_template_ids.array = np.array([1, 2, 3])
         mock_array.Array.get_array.side_effect = lambda xml, key: {
-            "template_ids": np.array([1, 2, 3]),
+            "template_ids": mock_template_ids,
         }.get(key, ValueError("not found"))
 
         def mock_get_param(xml, key):
@@ -680,9 +682,11 @@ class TestPOfTemplate:
         mock_xml = mock.Mock()
         mock_counts_by_template_id = mock.Mock()
         mock_counts_by_template_id.array = np.array([10, 20, 30])
+        mock_template_ids = mock.Mock()
+        mock_template_ids.array = np.array([1, 2, 3])
         mock_array.Array.get_array.side_effect = lambda xml, key: {
             "counts_by_template_id": mock_counts_by_template_id,
-            "template_ids": np.array([1, 2, 3]),
+            "template_ids": mock_template_ids,
         }[key]
 
         def mock_get_param(xml, key):
@@ -859,8 +863,10 @@ class TestPOfTref:
         mock_param.Param.get_param.side_effect = mock_get_param
 
         mock_json.loads.return_value = {"H1": {"1": 1.0, "2": 2.0, "3": 3.0}}
+        mock_template_ids = mock.Mock()
+        mock_template_ids.array = np.array([1, 2, 3])
         mock_array.Array.get_array.side_effect = lambda xml, key: {
-            "template_ids": np.array([1, 2, 3]),
+            "template_ids": mock_template_ids,
         }.get(key)
         mock_instrument.get.return_value = frozenset(["H1", "L1"])
 
@@ -1004,8 +1010,10 @@ class TestPOfTref:
             with mock.patch(
                 "strike.stats.likelihood_ratio.ligolw_array.Array.get_array"
             ) as mock_array:
+                mock_template_ids = mock.Mock()
+                mock_template_ids.array = np.array([1, 2, 3])
                 mock_array.side_effect = lambda xml, key: {
-                    "template_ids": np.array([1, 2, 3]),
+                    "template_ids": mock_template_ids,
                 }.get(key)
 
                 with mock.patch(
