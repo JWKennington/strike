@@ -45,13 +45,13 @@ import sys
 import warnings
 from collections import ChainMap, Counter
 
+import igwn_segments as segments
 import lal
 import numpy
 import scipy.optimize
 from igwn_ligolw import ligolw, lsctables
 from igwn_ligolw.utils import coincs as ligolw_coincs
 from lalburst import offsetvector
-import igwn_segments as segments
 from scipy import spatial
 
 __author__ = "Kipp Cannon <kipp.cannon@ligo.org>"

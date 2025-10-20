@@ -555,7 +555,7 @@ class RankingStatPDF(object):
         try:
             self.noise_counts_before_extinction = ligolw_param.Param.get_param(
                 xml, "noise_counts_before_extinction"
-            )
+            ).value
         except ValueError:
             # the PDF was using the old extinction model
             # in which case noise_counts_before_extinction
