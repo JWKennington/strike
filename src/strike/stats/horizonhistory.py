@@ -602,6 +602,15 @@ class HorizonHistories(dict):
             # GPS time / distance pairs
             items = horizon_history.items()
 
+            if remove_deviations:
+                values = numpy.array(items)[:, 1]
+                mean_horizon = values[values != 0].mean()
+                items = [
+                    item
+                    for item in items
+                    if item[1] < (mean_horizon * (1.0 + deviation_percent))
+                ]
+
             # skip compression if there are fewer thatn 3 items
             # need at least 3 to compare neighbors
             if len(items) < 3:
@@ -611,15 +620,6 @@ class HorizonHistories(dict):
                         f"only {len(items)} horizon distance measurements"
                     )
                 continue
-
-            if remove_deviations:
-                values = numpy.array(items)[:, 1]
-                mean_horizon = values[values != 0].mean()
-                items = [
-                    item
-                    for item in items
-                    if item[1] < (mean_horizon * (1.0 + deviation_percent))
-                ]
 
             # compress array
             j = 1
