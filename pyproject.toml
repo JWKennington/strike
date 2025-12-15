@@ -102,8 +102,7 @@ omit = [
 	"tests/*",
 	"examples/*",
 	"*/__init__.py",
-	"*/strike/stats/rate.py",
-	"*/strike/stats/snglcoinc.py",
+    ".*/strike/stats/rate_old\\.py",
 ]
 
 [tool.isort]
@@ -125,8 +124,7 @@ ignore_missing_imports = true
 exclude = [
     "build",
     "docs",
-    ".*/strike/stats/rate\\.py",
-    ".*/strike/stats/snglcoinc\\.py",
+    ".*/strike/stats/rate_old\\.py",
 ]
 
 [tool.pytest.ini_options]
@@ -153,6 +151,7 @@ exclude = [
     "build",
     "docs",
     "_version.py",
+    "*/strike/stats/rate_old.py",
 ]
 
 [tool.docformatter]

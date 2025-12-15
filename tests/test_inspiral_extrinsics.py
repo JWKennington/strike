@@ -910,7 +910,9 @@ class TestNumeratorSNRCHIPDF:
     def test_getitem_basic_functionality(self):
         """Test __getitem__ method basic functionality"""
         pdf = NumeratorSNRCHIPDF(
-            rate.NDBins((rate.LinearBins(-0.5, 1.5, 4), rate.LinearBins(-0.5, 1.5, 4)))
+            rate.NDBins(
+                (rate.linear_bins(-0.5, 1.5, 4), rate.linear_bins(-0.5, 1.5, 4))
+            )
         )
 
         # Set up some test data
@@ -935,7 +937,9 @@ class TestNumeratorSNRCHIPDF:
     def test_marginalize_not_implemented(self):
         """Test that marginalize method raises NotImplementedError"""
         pdf = NumeratorSNRCHIPDF(
-            rate.NDBins((rate.LinearBins(-0.5, 1.5, 4), rate.LinearBins(-0.5, 1.5, 4)))
+            rate.NDBins(
+                (rate.linear_bins(-0.5, 1.5, 4), rate.linear_bins(-0.5, 1.5, 4))
+            )
         )
 
         # Test that marginalize raises NotImplementedError regardless of arguments
@@ -962,10 +966,14 @@ class TestNumeratorSNRCHIPDF:
     def test_iadd_geometric_mean_calculation(self):
         """Test __iadd__ method geometric mean calculation for non-zero counts"""
         pdf1 = NumeratorSNRCHIPDF(
-            rate.NDBins((rate.LinearBins(-0.5, 1.5, 3), rate.LinearBins(-0.5, 1.5, 3)))
+            rate.NDBins(
+                (rate.linear_bins(-0.5, 1.5, 3), rate.linear_bins(-0.5, 1.5, 3))
+            )
         )
         pdf2 = NumeratorSNRCHIPDF(
-            rate.NDBins((rate.LinearBins(-0.5, 1.5, 3), rate.LinearBins(-0.5, 1.5, 3)))
+            rate.NDBins(
+                (rate.linear_bins(-0.5, 1.5, 3), rate.linear_bins(-0.5, 1.5, 3))
+            )
         )
 
         # Set up arrays with non-zero values
@@ -1011,10 +1019,14 @@ class TestNumeratorSNRCHIPDF:
         """Test __iadd__ method with zero counts"""
 
         pdf1 = NumeratorSNRCHIPDF(
-            rate.NDBins((rate.LinearBins(-0.5, 1.5, 2), rate.LinearBins(-0.5, 1.5, 2)))
+            rate.NDBins(
+                (rate.linear_bins(-0.5, 1.5, 2), rate.linear_bins(-0.5, 1.5, 2))
+            )
         )
         pdf2 = NumeratorSNRCHIPDF(
-            rate.NDBins((rate.LinearBins(-0.5, 1.5, 2), rate.LinearBins(-0.5, 1.5, 2)))
+            rate.NDBins(
+                (rate.linear_bins(-0.5, 1.5, 2), rate.linear_bins(-0.5, 1.5, 2))
+            )
         )
         pdf1.array = np.zeros((2, 2))
         pdf2.array = np.zeros((2, 2))
@@ -1025,7 +1037,9 @@ class TestNumeratorSNRCHIPDF:
         """Test normalize method with an empty array"""
 
         pdf = NumeratorSNRCHIPDF(
-            rate.NDBins((rate.LinearBins(-0.5, 1.5, 2), rate.LinearBins(-0.5, 1.5, 2)))
+            rate.NDBins(
+                (rate.linear_bins(-0.5, 1.5, 2), rate.linear_bins(-0.5, 1.5, 2))
+            )
         )
         pdf.array = np.zeros((0, 0))
         pdf.normalize()
@@ -1061,7 +1075,9 @@ class TestNumeratorSNRCHIPDF:
     def test_add_signal_model_with_invalid_df(self):
         """Test add_signal_model with invalid degrees of freedom"""
         pdf = NumeratorSNRCHIPDF(
-            rate.NDBins((rate.LinearBins(-0.5, 1.5, 2), rate.LinearBins(-0.5, 1.5, 2)))
+            rate.NDBins(
+                (rate.linear_bins(-0.5, 1.5, 2), rate.linear_bins(-0.5, 1.5, 2))
+            )
         )
         with pytest.raises(ValueError, match="require df >= 0"):
             NumeratorSNRCHIPDF.add_signal_model(
@@ -1196,10 +1212,16 @@ class TestPOfInstrumentsGivenHorizons:
 
         # Create mock histograms
         mock_histogram1 = mock.Mock()
-        mock_histogram1.centres.return_value = [[0.1, 0.2, 0.3, 0.4, 0.5]]
+        bins1 = rate.NDBins((rate.linear_bins(0.05, 0.55, 5),))
+        mock_histogram1.bins = bins1
+        mock_histogram1.centres.return_value = bins1.centres()
+        mock_histogram1.at_centres.return_value = bins1.centres()[0]
 
         mock_histogram2 = mock.Mock()
-        mock_histogram2.centres.return_value = [[0.1, 0.2, 0.3, 0.4, 0.5]]
+        bins2 = rate.NDBins((rate.linear_bins(0.05, 0.55, 5),))
+        mock_histogram2.bins = bins2
+        mock_histogram2.centres.return_value = bins2.centres()
+        mock_histogram2.at_centres.return_value = bins2.centres()[0]
 
         histograms = {("H1",): mock_histogram1, ("H1", "L1"): mock_histogram2}
 
@@ -1229,7 +1251,7 @@ class TestPOfInstrumentsGivenHorizons:
 
     @mock.patch("strike.stats.inspiral_extrinsics.TimePhaseSNR.tile")
     @mock.patch("strike.stats.inspiral_extrinsics.instrument_combos")
-    @mock.patch("strike.stats.rate.LogarithmicBins")
+    @mock.patch("strike.stats.rate.logarithmic_bins")
     @mock.patch("strike.stats.rate.BinnedArray")
     @mock.patch("strike.stats.rate.NDBins")
     @mock.patch("itertools.product")
@@ -1314,7 +1336,7 @@ class TestPOfInstrumentsGivenHorizons:
             # Verify that instrument_combos was called with correct parameters
             mock_combos.assert_called_with(("H1", "L1"), min_instruments=1)
 
-            # Verify that LogarithmicBins was created for N-1 dimensions
+            # Verify that logarithmic_bins was created for N-1 dimensions
             # For 2 instruments: len(instruments) - 1 = 1
             assert mock_log_bins.call_count == 1
             mock_log_bins.assert_called_with(0.05, 20.0, 5)  # Use actual nbins
@@ -1336,7 +1358,10 @@ class TestPOfInstrumentsGivenHorizons:
         # Test with provided histograms to avoid expensive computation
         mock_histograms = {("H1",): mock.Mock(), ("H1", "L1"): mock.Mock()}
         for hist in mock_histograms.values():
-            hist.centres.return_value = [[0.05, 0.1, 20.0]]
+            bins = rate.NDBins((rate.linear_bins(0.05, 0.55, 5),))
+            hist.bins = bins
+            hist.centres.return_value = bins.centres()
+            hist.at_centres.return_value = bins.centres()[0]
 
         p_obj = p_of_instruments_given_horizons(
             instruments=["H1", "L1", "V1"],
@@ -1372,8 +1397,13 @@ class TestPOfInstrumentsGivenHorizons:
         from unittest import mock
 
         # Test with single instrument
-        mock_histograms = {("H1",): mock.Mock()}
-        mock_histograms[("H1",)].centres.return_value = [[1.0]]
+        mock_histogram1 = mock.Mock()
+        bins1 = rate.NDBins((rate.linear_bins(1, 1, 1),))
+        mock_histogram1.bins = bins1
+        mock_histogram1.centres.return_value = bins1.centres()
+        mock_histogram1.at_centres.return_value = bins1.centres()[0]
+
+        mock_histograms = {("H1",): mock_histogram1}
 
         p_obj = p_of_instruments_given_horizons(
             instruments=["H1"], histograms=mock_histograms
@@ -1400,7 +1430,10 @@ class TestPOfInstrumentsGivenHorizons:
             ("H1", "L1", "V1", "K1"),
         ]:
             mock_hist = mock.Mock()
-            mock_hist.centres.return_value = [[0.05, 20.0]]
+            bins1 = rate.NDBins((rate.linear_bins(0, 40, 2),))
+            mock_hist.bins = bins1
+            mock_hist.centres.return_value = bins1.centres()
+            mock_hist.at_centres.return_value = bins1.centres()[0]
             mock_histograms_4d[combo] = mock_hist
 
         p_obj_4d = p_of_instruments_given_horizons(

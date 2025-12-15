@@ -1202,7 +1202,7 @@ class p_of_instruments_given_horizons(object):
             bins = []
             for _ in range(len(self.instruments) - 1):
                 # There are N-1 possible horizon distance ratio combinations
-                bins.append(rate.LogarithmicBins(self.hmin, self.hmax, self.nbins))
+                bins.append(rate.logarithmic_bins(self.hmin, self.hmax, self.nbins))
             for combo in combos:
                 # Each possible sub combination of ifos gets its own histogram.
                 self.histograms[combo] = rate.BinnedArray(rate.NDBins(bins))
@@ -1420,7 +1420,7 @@ class p_of_instruments_given_horizons(object):
             bins = []
             combos = instrument_combos(instruments, min_instruments=1)
             for _ in range(len(instruments) - 1):
-                bins.append(rate.LogarithmicBins(hmin, hmax, nbins))
+                bins.append(rate.logarithmic_bins(hmin, hmax, nbins))
             for combo in combos:
                 histograms[combo] = rate.BinnedArray(rate.NDBins(bins))
                 histograms[combo].array[:] = numpy.array(grp[",".join(combo)])[:]

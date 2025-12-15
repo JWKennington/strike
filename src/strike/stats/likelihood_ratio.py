@@ -46,7 +46,7 @@ from strike.config import get_analysis_config
 # for now we just need to figure out where the gstlal-inspiral directory in
 # share/ is.  don't write anything that assumes that this module will
 # continue to define any of these symbols
-from strike.stats import (
+from strike.stats import (  # rate,
     horizonhistory,
     inspiral_extrinsics,
     inspiral_intrinsics,
@@ -1335,14 +1335,14 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
         #
         self.snr_chi_binning = rate.NDBins(
             (
-                rate.ATanLogarithmicBins(2.6, 26.0, 300),
-                rate.ATanLogarithmicBins(chi_bin_min, chi_bin_max, chi_bin_num),
+                rate.atan_logarithmic_bins(2.6, 26.0, 300),
+                rate.atan_logarithmic_bins(chi_bin_min, chi_bin_max, chi_bin_num),
             )
         )
         self.snr_combochi_binning = rate.NDBins(
             (
-                rate.ATanLogarithmicBins(2.6, 26.0, 300),
-                rate.ATanLogarithmicBins(chi_bin_min, chi_bin_max, chi_bin_num),
+                rate.atan_logarithmic_bins(2.6, 26.0, 300),
+                rate.atan_logarithmic_bins(chi_bin_min, chi_bin_max, chi_bin_num),
             )
         )
 
@@ -1747,77 +1747,15 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
             )
         self.add_snr_chisq_noise_prior(number_of_events=1)
 
-        snr_kernel_width_at_8 = 8.0
-        chisq_kernel_width = 0.08
-        sigma = 10.0
-        extrap_snr_max = 20
-        chi2 = stats.chi2(df=2)
         self.remove_counts(self.remove_counts_times)
         for which in ["signal", "noise", "zerolag"]:
             snr_chisq_lnpdfs = getattr(self, f"snr_chisq_lnpdf_{which}")
             for key, lnpdf in snr_chisq_lnpdfs.items():
                 if which == "noise":
                     #
-                    # Gaussian extrapotion
-                    # This is meant to fill the gap between collected background
-                    # counts and the counts expected from purely Gaussian noise. See
-                    # https://dcc.ligo.org/DocDB/0196/G2401764/001/KDE%20update.pdf
-                    # for more details
+                    # apply Gaussian extrapolation
                     #
-                    snr_bins, chisq_bins = lnpdf.bins
-                    snrindices = snr_bins[self.snr_min : extrap_snr_max]
-                    rcossindices = chisq_bins[extrap_snr_max**-2 : self.snr_min**-2]
-                    snr_array, dsnr = (
-                        lnpdf.bins[0].centres()[snrindices],
-                        lnpdf.bins[0].upper()[snrindices]
-                        - lnpdf.bins[0].lower()[snrindices],
-                    )
-                    chisq_array, _ = (
-                        lnpdf.bins[1].centres()[rcossindices],
-                        lnpdf.bins[1].upper()[rcossindices]
-                        - lnpdf.bins[1].lower()[rcossindices],
-                    )
-                    counts_tot = lnpdf.array.sum()
-                    counts = lnpdf.array[snrindices, rcossindices]
-
-                    snr_grid = snr_array[:, numpy.newaxis] * numpy.ones(counts.shape)
-                    dsnr_grid = dsnr[:, numpy.newaxis] * numpy.ones(counts.shape)
-                    chisq_grid = (
-                        chisq_array[numpy.newaxis, :] * (snr_array**2)[:, numpy.newaxis]
-                    )
-                    counts_extrap = numpy.zeros(counts.shape)
-
-                    logchisq_delta = 0.02
-                    logchisq_range = 0.5
-                    for logchisq in numpy.arange(
-                        -logchisq_range, logchisq_range, step=logchisq_delta
-                    ):
-                        mask = (
-                            (numpy.log(chisq_grid) > logchisq)
-                            & (numpy.log(chisq_grid) <= logchisq + logchisq_delta)
-                            & (counts >= 10)
-                        )
-                        if not len(counts[mask]):
-                            continue
-
-                        # convert from probabilty density to pure probability
-                        prob_gaussian = chi2.pdf(snr_grid**2) * 2 * snr_grid * dsnr_grid
-                        counts_gaussian = (
-                            prob_gaussian
-                            * numpy.sum(counts[mask])
-                            / numpy.sum(prob_gaussian[mask])
-                        )
-                        mask_extrap = (
-                            (numpy.log(chisq_grid) > logchisq)
-                            & (numpy.log(chisq_grid) <= logchisq + logchisq_delta)
-                            & (counts < counts_gaussian)
-                            & (counts < 1)
-                        )
-                        counts_extrap[mask_extrap] = counts_gaussian[mask_extrap]
-                    lnpdf.array[snrindices, rcossindices] += counts_extrap
-
-                    # renormalize with the old counts
-                    lnpdf.array *= counts_tot / lnpdf.array.sum()
+                    self.gaussian_extrapolation(lnpdf)
 
                     #
                     # add zerolag counts if necessary
@@ -1828,54 +1766,7 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
                     #
                     # Apply KDE
                     #
-                    # construct the density estimation kernel.  be
-                    # extremely conservative and assume only 1 in 10
-                    # samples are independent, but assume there are
-                    # always at least 1e7 samples.
-                    numsamples = max(lnpdf.array.sum() / 10.0 + 1.0, 1e6)
-                    snr_bins, chisq_bins = lnpdf.bins
-                    snr_per_bin_at_8 = (snr_bins.upper() - snr_bins.lower())[
-                        snr_bins[8.0]
-                    ]
-                    chisq_per_bin_at_0_02 = (chisq_bins.upper() - chisq_bins.lower())[
-                        chisq_bins[0.02]
-                    ]
-
-                    # apply Silverman's rule so that the width scales
-                    # with numsamples**(-1./6.) for a 2D PDF
-                    snr_kernel_bins = (
-                        snr_kernel_width_at_8
-                        / snr_per_bin_at_8
-                        / numsamples ** (1.0 / 6.0)
-                    )
-                    chisq_kernel_bins = (
-                        chisq_kernel_width
-                        / chisq_per_bin_at_0_02
-                        / numsamples ** (1.0 / 6.0)
-                    )
-
-                    # check the size of the kernel. We don't ever let
-                    # it get smaller than the 6.5 times the bin size for
-                    # snr width and 10.5 times the bin size for chisq width
-                    # These values are taken from a 40-day analysis period
-                    if snr_kernel_bins < 6.5:
-                        snr_kernel_bins = 6.5
-                        warnings.warn(
-                            "Replacing snr kernel bins with 6.5", stacklevel=2
-                        )
-                    if chisq_kernel_bins < 10.5:
-                        chisq_kernel_bins = 10.5
-                        warnings.warn(
-                            "Replacing chisq kernel bins with 10.5", stacklevel=2
-                        )
-
-                    # convolve bin count with density estimation kernel
-                    rate.filter_array(
-                        lnpdf.array,
-                        rate.gaussian_window(
-                            snr_kernel_bins, chisq_kernel_bins, sigma=sigma
-                        ),
-                    )
+                    self.kernel_density_estimation(lnpdf)
 
                 else:
                     print("skipping KDE smoothing...", file=sys.stderr)
@@ -1892,6 +1783,106 @@ class P_of_SNR_chisq_given_dt_dphi_tref_Template(PFactor):
                 f"lnpdfs_{which}_interps",
                 self.mkinterps(snr_chisq_lnpdfs),
             )
+
+    def gaussian_extrapolation(self, lnpdf):
+        #
+        # Gaussian extrapotion
+        # This is meant to fill the gap between collected background counts and
+        # the counts expected from purely Gaussian noise. See
+        # https://dcc.ligo.org/DocDB/0196/G2401764/001/KDE%20update.pdf for more
+        # details
+        #
+        extrap_snr_max = 20
+        chi2 = stats.chi2(df=2)
+        snr_bins, chisq_bins = lnpdf.bins
+        snrindices = snr_bins[self.snr_min : extrap_snr_max]
+        rcossindices = chisq_bins[extrap_snr_max**-2 : self.snr_min**-2]
+        snr_array, dsnr = (
+            lnpdf.bins[0].centres()[snrindices],
+            lnpdf.bins[0].upper()[snrindices] - lnpdf.bins[0].lower()[snrindices],
+        )
+        chisq_array, _ = (
+            lnpdf.bins[1].centres()[rcossindices],
+            lnpdf.bins[1].upper()[rcossindices] - lnpdf.bins[1].lower()[rcossindices],
+        )
+        counts_tot = lnpdf.array.sum()
+        counts = lnpdf.array[snrindices, rcossindices]
+
+        snr_grid = snr_array[:, numpy.newaxis] * numpy.ones(counts.shape)
+        dsnr_grid = dsnr[:, numpy.newaxis] * numpy.ones(counts.shape)
+        chisq_grid = chisq_array[numpy.newaxis, :] * (snr_array**2)[:, numpy.newaxis]
+        counts_extrap = numpy.zeros(counts.shape)
+
+        logchisq_delta = 0.02
+        logchisq_range = 0.5
+        for logchisq in numpy.arange(
+            -logchisq_range, logchisq_range, step=logchisq_delta
+        ):
+            mask = (
+                (numpy.log(chisq_grid) > logchisq)
+                & (numpy.log(chisq_grid) <= logchisq + logchisq_delta)
+                & (counts >= 10)
+            )
+            if not len(counts[mask]):
+                continue
+
+            # convert from probabilty density to pure probability
+            prob_gaussian = chi2.pdf(snr_grid**2) * 2 * snr_grid * dsnr_grid
+            counts_gaussian = (
+                prob_gaussian * numpy.sum(counts[mask]) / numpy.sum(prob_gaussian[mask])
+            )
+            mask_extrap = (
+                (numpy.log(chisq_grid) > logchisq)
+                & (numpy.log(chisq_grid) <= logchisq + logchisq_delta)
+                & (counts < counts_gaussian)
+                & (counts < 1)
+            )
+            counts_extrap[mask_extrap] = counts_gaussian[mask_extrap]
+        lnpdf.array[snrindices, rcossindices] += counts_extrap
+
+        # renormalize with the old counts
+        lnpdf.array *= counts_tot / lnpdf.array.sum()
+
+    def kernel_density_estimation(self, lnpdf):
+        # construct the density estimation kernel.  be
+        # extremely conservative and assume only 1 in 10
+        # samples are independent, but assume there are
+        # always at least 1e7 samples.
+        snr_kernel_width_at_8 = 8.0
+        chisq_kernel_width = 0.08
+        sigma = 10.0
+        numsamples = max(lnpdf.array.sum() / 10.0 + 1.0, 1e6)
+        snr_bins, chisq_bins = lnpdf.bins
+        snr_per_bin_at_8 = (snr_bins.upper() - snr_bins.lower())[snr_bins[8.0]]
+        chisq_per_bin_at_0_02 = (chisq_bins.upper() - chisq_bins.lower())[
+            chisq_bins[0.02]
+        ]
+
+        # apply Silverman's rule so that the width scales
+        # with numsamples**(-1./6.) for a 2D PDF
+        snr_kernel_bins = (
+            snr_kernel_width_at_8 / snr_per_bin_at_8 / numsamples ** (1.0 / 6.0)
+        )
+        chisq_kernel_bins = (
+            chisq_kernel_width / chisq_per_bin_at_0_02 / numsamples ** (1.0 / 6.0)
+        )
+
+        # check the size of the kernel. We don't ever let
+        # it get smaller than the 6.5 times the bin size for
+        # snr width and 10.5 times the bin size for chisq width
+        # These values are taken from a 40-day analysis period
+        if snr_kernel_bins < 6.5:
+            snr_kernel_bins = 6.5
+            warnings.warn("Replacing snr kernel bins with 6.5", stacklevel=2)
+        if chisq_kernel_bins < 10.5:
+            chisq_kernel_bins = 10.5
+            warnings.warn("Replacing chisq kernel bins with 10.5", stacklevel=2)
+
+        # convolve bin count with density estimation kernel
+        rate.filter_array(
+            lnpdf.array,
+            rate.gaussian_window(snr_kernel_bins, chisq_kernel_bins, sigma=sigma),
+        )
 
     @property
     def is_finished(self):

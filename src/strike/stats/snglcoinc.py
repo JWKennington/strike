@@ -1,4 +1,3 @@
-# type: ignore
 # Copyright (C) 2006--2021  Kipp Cannon, Drew G. Keppel, Jolien Creighton
 #
 # This program is free software; you can redistribute it and/or modify it

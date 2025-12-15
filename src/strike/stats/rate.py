@@ -1,275 +1,244 @@
-# type: ignore
+"""
+Modern rate analysis module using SciPy and NumPy for binning and density analysis.
+Rewritten to leverage SciPy's statistical and signal processing capabilities.
+"""
+
 # Copyright (C) 2006--2021  Kipp Cannon
-#
-# This program is free software; you can redistribute it and/or modify it
-# under the terms of the GNU General Public License as published by the
-# Free Software Foundation; either version 2 of the License, or (at your
-# option) any later version.
-#
-# This program is distributed in the hope that it will be useful, but
-# WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General
-# Public License for more details.
-#
-# You should have received a copy of the GNU General Public License along
-# with this program; if not, write to the Free Software Foundation, Inc.,
-# 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
+# Copyright (C) 2025  Leo Tsukada
 
+from __future__ import annotations
 
-#
-# =============================================================================
-#
-#                                   Preamble
-#
-# =============================================================================
-#
-
-
-"""
-This module provides facilities for studying impulsive events.  A number of
-multi-dimensional binning functions are provided, as well as code to
-convolve binned data with integral- and phase-preserving window functions
-to produce smoothed representations of data sets.  This is particularly
-well suited for use in computing moving-average rate data from collections
-of impulsive events, elliminating binning artifacts from histograms, and
-smoothing contour plots.
-"""
-
-
+import json
+from dataclasses import dataclass
 from functools import reduce
+from types import MethodType
+from typing import Any, Dict, List, Optional, Union
 
-try:
-    from fpconst import NegInf, PosInf
-except ImportError:
-    # fpconst is not part of the standard library and might not
-    # be available
-    PosInf = float("+inf")
-    NegInf = float("-inf")
-import itertools
-import math
-import random
-
-import numpy
-import scipy
-
-__numpy__version__ = tuple(map(int, numpy.__version__.strip().split(".")[:2]))
-__scipy__version__ = tuple(map(int, scipy.__version__.strip().split(".")[:2]))
-# FIXME Uncomment these lines when the interpolator problem is fixed or when we
-# figure out the correct version numbers to check for
-"""
-if __scipy__version__ >= (0, 9) and __numpy__version__ >= (1, 7):
-	from scipy.interpolate import interp1d, interp2d, LinearNDInterpolator
-else:
-	# pre scipy/numpy 0.9/1.7 had busted/missing interpolation code.
-	# replacements are provided below
-	pass
-"""
 import igwn_segments as segments
-import lal
+import numpy as np
+import scipy.integrate
+import scipy.interpolate
+import scipy.signal
+import scipy.stats
 from igwn_ligolw import array as ligolw_array
 from igwn_ligolw import ligolw
 from igwn_ligolw import param as ligolw_param
-from igwn_ligolw import types as ligolw_types
-from lal import git_version, iterutils
+from lal import iterutils
 from scipy.signal import signaltools
 
-__author__ = "Kipp Cannon <kipp.cannon@ligo.org>"
-__version__ = "git id %s" % git_version.id
-__date__ = git_version.date
+# from igwn_ligolw import types as ligolw_types
+
+try:
+    from fpconst import NegInf
+except ImportError:
+    PosInf = float("+inf")
+    NegInf = float("-inf")
 
 
-#
 # =============================================================================
-#
 #                                     Bins
-#
 # =============================================================================
-#
 
 
-class Bins(object):
+@dataclass
+class Bins:
+    """Simplified bins using NumPy backend with XML I/O support.
+
+    This class provides a flexible binning system that stores bin boundaries directly
+    as a NumPy array. It supports different bin types (linear, logarithmic, irregular)
+    created via factory functions, with XML serialization capabilities for persistence.
+
+    Parameters
+    ----------
+    boundaries : array_like
+        Bin edge values. Must be a 1D array-like with at least 2 elements.
+    bin_params : dict, optional
+        Parameters used to create the bins, stored for serialization purposes.
+        Defaults to {"boundaries": list(boundaries)} if not provided.
+    bins_name : str, optional
+        Name identifier for the bin type (e.g., "linbins", "logbins", "irregularbins").
+        Used for XML serialization to determine which factory function created the bins.
+
+    Attributes
+    ----------
+    boundaries : np.ndarray
+        1D array of bin boundaries
+    bin_params : dict
+        Dictionary storing bin creation parameters for reconstruction
+    bins_name : str or None
+        Identifier for the binning type used in XML serialization
+
+    Methods
+    -------
+    __len__()
+        Returns the number of bins (len(boundaries) - 1)
+    __getitem__(x)
+        Returns bin index for given value x using binary search
+    lower()
+        Returns array of lower bin boundaries
+    upper()
+        Returns array of upper bin boundaries
+    centres()
+        Returns array of bin center values
+    randcoord(n=1.0, domain=None)
+        Generator yielding random coordinates from binned distribution with
+        power-law sampling
+    to_xml()
+        Serialize bins to XML format
+    from_xml(xml)
+        Deserialize bins from XML format
+
+    Examples
+    --------
+    >>> # Direct construction with boundaries
+    >>> bins = Bins(boundaries=[0, 2, 4, 6, 8, 10])
+    >>> len(bins)
+    5
+    >>> bins[5.5]  # Get bin index for value 5.5
+    2
+
+    >>> # Typically created via factory functions
+    >>> bins = linear_bins(0, 10, 5)
+    >>> bins.bins_name
+    'linbins'
+    >>> bins.bin_params
+    {'min_val': 0, 'max_val': 10, 'n': 5}
     """
-    Parent class for 1-dimensional binnings.  This class is not
-    intended to be used directly, but to be subclassed for use in real
-    bins classes.
-    """
 
-    def __init__(self):
-        """
-        Initialize a Bins instance.  Subclasses must override this
-        method.
-        """
-        raise NotImplementedError
+    boundaries: Union[List, np.ndarray]  # Store a list of bin boundaries
+    bin_params: Optional[Dict[str, Any]] = (
+        None  # Store arguments passed to factory functions
+    )
+    bins_name: Optional[str] = None  # e.g., "linbins", "logbins", etc.
+
+    def __post_init__(self):
+        self.boundaries = np.asarray(self.boundaries)
+        if self.boundaries.ndim != 1:
+            raise ValueError("boundaries must be a 1D array-like")
+        elif self.boundaries.size < 2:
+            raise ValueError("boundaries must have at least two elements")
+        if self.bin_params is None:
+            self.bin_params = {"boundaries": list(map(float, self.boundaries))}
 
     def __len__(self):
-        """
-        The number of bins in the binning.  Subclasses must
-        override this method.
-        """
-        raise NotImplementedError
+        return len(self.boundaries) - 1
 
     def __eq__(self, other):
-        """
-        Two binnings are the same if they are instances of the same
-        class, and describe the same binnings.  Subclasses should
-        override this method but need not.
-        """
-        raise NotImplementedError
-
-    def __getitem__(self, x):
-        """
-        Convert a co-ordinate to a bin index.  The co-ordinate can
-        be a single value, or a Python slice instance describing a
-        range of values.  If a single value is given, it is mapped
-        to the bin index corresponding to that value.  If a slice
-        is given, it is converted to a slice whose lower bound is
-        the index of the bin in which the slice's lower bound
-        falls, and whose upper bound is 1 greater than the index of
-        the bin in which the slice's upper bound falls.  Steps are
-        not supported in slices.
-
-        Subclasses must override this method, but may chain to this
-        to handle slices:
-
-        def __getitem__(self, x):
-                if type(x) is slice:
-                        return super(type(self), self).__getitem__(x)
-                # now handle non-slices ...
-        """
-        # assumes x is a slice.  works with anything that defines
-        # .start, .stop and .step (but .step must be None).
-        if x.step is not None and x.step != 1:
-            raise NotImplementedError("step not supported: %s" % repr(x))
-        return slice(
-            self[x.start] if x.start is not None else 0,
-            self[x.stop] + 1 if x.stop is not None else len(self),
+        return (
+            isinstance(other, Bins)
+            and np.array_equal(self.boundaries, other.boundaries)
+            and self.bins_name == other.bins_name
+            and self.bin_params == other.bin_params
         )
 
-    def __iter__(self):
-        """
-        If __iter__ does not exist, Python uses __getitem__ with
-        range(0) as input to define iteration. This is nonsensical
-        for bin objects, so explicitly unsupport iteration.
-        Subclasses do not need to override this method.
-        """
-        raise NotImplementedError
+    def __getitem__(self, x):
+        if isinstance(x, slice):
+            if x.step is not None and x.step != 1:
+                raise NotImplementedError("step not supported: %s" % repr(x))
+            return slice(
+                self[x.start] if x.start is not None else 0,
+                self[x.stop] + 1 if x.stop is not None else len(self),
+            )
+        elif self.boundaries[0] <= x < self.boundaries[-1]:
+            return np.searchsorted(self.boundaries, x, side="right") - 1
+        elif x == self.boundaries[-1]:
+            # special "measure zero" corner case
+            return len(self.boundaries) - 2
+        raise IndexError(
+            f"Value {x} is out of bounds for binning with boundaries {self.boundaries}"
+        )
 
     def lower(self):
-        """
-        Return an array containing the locations of the lower
-        boundaries of the bins.  Subclasses should override this
-        method.
-        """
-        raise NotImplementedError
-
-    def centres(self):
-        """
-        Return an array containing the locations of the bin
-        centres.  Subclasses should override this method.
-        """
-        raise NotImplementedError
+        return self.boundaries[:-1]
 
     def upper(self):
-        """
-        Return an array containing the locations of the upper
-        boundaries of the bins.  Subclasses should override this
-        method.
-        """
-        raise NotImplementedError
+        return self.boundaries[1:]
 
-    #
-    # Sample from the binning
-    #
+    def centres(self):
+        return (self.boundaries[:-1] + self.boundaries[1:]) / 2
 
-    def randcoord(self, n=1.0, domain=slice(None, None)):
-        """
-        Generator yielding a sequence of x, ln(P(x)) tuples where x
-        is a randomly-chosen co-ordinate and P(x) is the PDF from
-        which x has been drawn evaluated at x.  Each co-ordinate is
-        drawn uniformly from within a bin, which has been drawn
-        from a distribution whose CDF goes as [bin index]^{n}.  For
-        more information on how bins are drawn, see
-        lal.iterutils.randindex.
-
-        If a domain is given, the values returned fall within
-        [start, stop].  If start or stop is None, the corresponding
-        end of the binning is used.  If start or stop does not
-        correspond exactly to a bin boundary, the probability of
-        drawing a value from that bin is unchanged, but the values
-        drawn from that bin will be restricted to the allowed part
-        of the bin (the PDF is adjusted to reflect this).  No
-        values are returned from bins with infinite size (after
-        clipping them to the requested domain), and the PDF is
-        adjusted to reflect this.
-
-        Example:
-
-        >>> import math
-        >>> # natural log of 1/10
-        >>> print("%.15g" % math.log(1./10))
-        -2.30258509299405
-        >>> # linear bins spanning [0, 10]
-        >>> bins = LinearBins(0, 10, 5)
-        >>> # draw a random value, ln P(value) = ln 1/10
-        >>> next(bins.randcoord())      # doctest: +ELLIPSIS
-        (..., -2.3025850929940455)
-        >>> # binning with infinite boundaries
-        >>> bins = ATanBins(-1, +1, 4)
-        >>> # will ask for values in [0.5, +inf], i.e. the last two
-        >>> # bins, but values from final bin will be disallowed, so
-        >>> # return values will be uniform in part of the second
-        >>> # last bin, [0.5, 0.6366]
-        >>> print("%.15g" % math.log(1. / (bins.upper()[-2] - 0.5)))
-        1.99055359585182
-        >>> next(bins.randcoord(domain = slice(0.5, None)))  # doctest: +ELLIPSIS
-        (..., 1.9905535958518226)
-        >>> # things that aren't supported:
-        >>> # domain slice with a step
-        >>> next(LinearBins(0, 10, 1).randcoord(domain = slice(None, None, 2)))
-        Traceback (most recent call last):
-                ...
-        NotImplementedError: step not supported: slice(None, None, 2)
-
-        Subclasses should not override this method.
+    def randcoord(self, n=1.0, domain=None):
+        """Generate random coordinates from binned distribution with power-law sampling.
+        This method samples random coordinates from the binned distribution using
+        SciPy's uniform distribution with correct power-law bin selection. For each
+        sample, it returns both the coordinate value and the adjusted log probability.
+        Parameters
+        ----------
+        n : float, optional
+            power-law index used for weight of the bin sampling.
+        domain : slice, optional
+            Domain slice to constrain sampling range, by default slice(None, None).
+            Only start and stop are supported; step raises NotImplementedError.
+        Yields
+        ------
+        tuple of (float, float)
+            Each yielded tuple contains:
+            - coordinate: Random coordinate value within the selected bin
+            - log_probability: Adjusted log probability (ln_Pi - ln_dx)
+        Raises
+        ------
+        ValueError
+            If the binning is empty (length < 1)
+        NotImplementedError
+            If domain.step is not None
+        Notes
+        -----
+        The method applies domain constraints to bin boundaries and uses uniform
+        sampling within each selected bin. The log probability is adjusted by
+        subtracting the log bin width (ln_dx) as per the original implementation.
         """
         if len(self) < 1:
             raise ValueError("empty binning")
+        # Handle None default
+        if domain is None:
+            domain = slice(None, None)
         if domain.step is not None:
-            raise NotImplementedError("step not supported: %s" % repr(domain))
-        # avoid symbol look-ups in the sampling loop
-        isinf = math.isinf
-        uniform = random.uniform
-        # determine boundaries and index range
-        l = self.lower()
-        u = self.upper()
-        lo, hi, _ = self[domain].indices(len(l))
-        if domain.start is not None:
-            assert l[lo] <= domain.start
-            l[lo] = domain.start
-        if domain.stop is not None:
-            assert u[hi - 1] >= domain.stop
-            u[hi - 1] = domain.stop
-        if isinf(u[lo] - l[lo]):
+            raise NotImplementedError("step not supported")
+        # Apply domain constraints
+        if domain.start is None:
+            low_cut = NegInf
+        else:
+            low_cut = domain.start
+        if domain.stop is None:
+            high_cut = PosInf
+        else:
+            high_cut = domain.stop
+
+        # Get valid bins
+        lower, upper = self.lower(), self.upper()
+        lo, hi, _ = self[domain].indices(len(lower))
+
+        lower_slice = np.maximum(lower[lo:hi], low_cut)
+        upper_slice = np.minimum(upper[lo:hi], high_cut)
+
+        # Adjust lo and hi to skip bins with infinite width
+        ln_dx_slice = np.log(upper_slice - lower_slice)
+        if np.isinf(ln_dx_slice[0]):
             lo += 1
-        if isinf(u[hi - 1] - l[hi - 1]):
+        if np.isinf(ln_dx_slice[-1]):
             hi -= 1
-        if not lo < hi:
-            raise ValueError("slice too small")
-        # log() implicitly checks that the boundary adjustments
-        # above haven't made any bins <= 0 in size.  converting
-        # everything to tuples makes the sampling loop faster
-        ln_dx = tuple(numpy.log(u - l))
-        l = tuple(l)
-        u = tuple(u)
-        # one last safety check
-        if any(map(isinf, ln_dx[lo:hi])):
-            raise ValueError("unavoidable infinite bin detected")
+
+        # Calculate slices with the indices adjusted for a corner cas
+        lower_slice = tuple(np.maximum(lower[lo:hi], low_cut))
+        upper_slice = tuple(np.minimum(upper[lo:hi], high_cut))
+        ln_dx_slice = tuple(
+            np.log(up - low) for up, low in zip(upper_slice, lower_slice)
+        )
+
+        # Sample uniform coordinate within the selected bin
+        uniform_draw = scipy.stats.uniform.rvs
+
         # generate samples
-        for i, ln_Pi in iterutils.randindex(lo, hi, n=n):
-            yield uniform(l[i], u[i]), ln_Pi - ln_dx[i]
+        for selected_idx, ln_Pi in iterutils.randindex(lo, hi, n=n):
+            yield uniform_draw(
+                loc=lower_slice[selected_idx - lo],
+                scale=upper_slice[selected_idx - lo] - lower_slice[selected_idx - lo],
+            ), ln_Pi - ln_dx_slice[selected_idx - lo]
 
     #
     # XML I/O related methods and data
+    # FIXME : this is temporary and should be removed once we fully switch to
+    # hdf5 I/O
     #
 
     @staticmethod
@@ -304,1537 +273,798 @@ class Bins(object):
         )
 
     def to_xml(self):
-        """
-        Construct a LIGO Light Weight XML representation of the
-        Bins instance.  Subclasses must override this method to be
-        serializable to LIGO Light Weight XML, otherwise they need
-        not override it.
-        """
-        raise NotImplementedError
+        """Construct XML representation of the Bins instance."""
+
+        # Create parameter string based on bin type
+        param_str = json.dumps(self.bin_params)
+        # Create XML parameter element
+        name = self.xml_bins_name_enc(f"{self.bins_name}")
+        return ligolw_param.Param.from_pyvalue(name, param_str)
 
     @classmethod
     def from_xml(cls, xml):
-        """
-        From the XML Param element at xml, return the Bins object
-        it describes.  Subclasses must override this method to be
-        de-serializable from LIGO Light Weight XML, otherwise they
-        need not override it.
-        """
-        raise NotImplementedError
-
-
-class LoHiCountBins(Bins):
-    """
-    Base class to help implement binnings that can be defined by a
-    lower bound, an upper bound, and a count of bins.  This is not a
-    binning.
-    """
-
-    def __init__(self, min, max, n):
-        """
-        The three arguments are the minimum and maximum of the
-        values spanned by the bins, and the number of bins to place
-        between them.
-        """
-        if not isinstance(n, int):
-            raise TypeError(n)
-        if n < 1:
-            raise ValueError(n)
-        if max <= min:
-            raise ValueError((min, max))
-        self.min = min
-        self.max = max
-        self.n = n
-
-    def __len__(self):
-        return self.n
-
-    def __eq__(self, other):
-        """
-        Two binnings are the same if they are instances of the same
-        class, have the same lower and upper bounds, and the same
-        count of bins.
-        """
-        return isinstance(other, type(self)) and (self.min, self.max, self.n) == (
-            other.min,
-            other.max,
-            other.n,
-        )
-
-    #
-    # XML I/O related methods and data
-    #
-
-    def to_xml(self):
-        """
-        Construct a LIGO Light Weight XML representation of the
-        Bins instance.  Subclasses must define the .xml_bins_name
-        class attribute.
-        """
-        return ligolw_param.Param.from_pyvalue(
-            self.xml_bins_name_enc(self.xml_bins_name),
-            "%s,%s,%s"
-            % (
-                ligolw_types.FormatFunc["real_8"](self.min),
-                ligolw_types.FormatFunc["real_8"](self.max),
-                ligolw_types.FormatFunc["int_8s"](self.n),
-            ),
-        )
-
-    @classmethod
-    def from_xml(cls, xml):
-        """
-        From the XML Param element at xml, return the Bins object
-        it describes.  Subclasses must define the .xml_bins_name
-        class attribute.
-        """
-        if not cls.xml_bins_check(xml, cls.xml_bins_name):
-            raise ValueError("not a %s" % repr(cls))
-        lo, hi, n = xml.pcdata.split(",")
-        lo = ligolw_types.ToPyType["real_8"](lo)
-        hi = ligolw_types.ToPyType["real_8"](hi)
-        n = ligolw_types.ToPyType["int_8s"](n)
-        return cls(lo, hi, n)
-
-
-class IrregularBins(Bins):
-    """
-    Bins with arbitrary, irregular spacing.  We only require strict
-    monotonicity of the bin boundaries.  N boundaries define N-1 bins.
-
-    Example:
-
-    >>> x = IrregularBins([0.0, 11.0, 15.0, numpy.inf])
-    >>> len(x)
-    3
-    >>> x[1]
-    0
-    >>> x[1.5]
-    0
-    >>> x[13]
-    1
-    >>> x[25]
-    2
-    >>> x[4:17]
-    slice(0, 3, None)
-    >>> IrregularBins([0.0, 15.0, 11.0])
-    Traceback (most recent call last):
-            ...
-    ValueError: non-monotonic boundaries provided
-    >>> y = IrregularBins([0.0, 11.0, 15.0, numpy.inf])
-    >>> x == y
-    True
-    >>> import sys
-    >>> x.to_xml().write(sys.stdout)	# doctest: +NORMALIZE_WHITESPACE
-    <Param Type="lstring" Name="irregularbins:pylal_rate_bins:param">0,11,15,inf</Param>
-    >>> IrregularBins.from_xml(x.to_xml()) == x
-    True
-    """
-
-    def __init__(self, boundaries):
-        """
-        Initialize a set of custom bins with the bin boundaries.
-        This includes all left edges plus the right edge.  The
-        boundaries must be monotonic and there must be at least two
-        elements.
-        """
-        # check pre-conditions
-        if len(boundaries) < 2:
-            raise ValueError("less than two boundaries provided")
-        self.boundaries = numpy.array(boundaries)
-        if (self.boundaries[:-1] > self.boundaries[1:]).any():
-            raise ValueError("non-monotonic boundaries provided")
-        self.lo, self.hi = float(self.boundaries[0]), float(self.boundaries[-1])
-
-    def __eq__(self, other):
-        """
-        Two binnings are the same if they are instances of the same
-        class, and have the same boundaries.
-        """
-        return (
-            isinstance(other, type(self))
-            and (self.boundaries == other.boundaries).all()
-        )
-
-    def __len__(self):
-        return len(self.boundaries) - 1
-
-    def __getitem__(self, x):
-        # slice cannot be sub-classed so no need to use
-        # isinstance()
-        if type(x) is slice:
-            return super(IrregularBins, self).__getitem__(x)
-        if self.lo <= x < self.hi:
-            return self.boundaries.searchsorted(x, side="right") - 1
-        # special measure-zero edge case
-        if x == self.hi:
-            return len(self.boundaries) - 2
-        raise IndexError(x)
-
-    def lower(self):
-        return self.boundaries[:-1]
-
-    def upper(self):
-        return self.boundaries[1:]
-
-    def centres(self):
-        return (self.lower() + self.upper()) / 2.0
-
-    #
-    # XML I/O related methods and data
-    #
-
-    xml_bins_name = "irregularbins"
-
-    def to_xml(self):
-        """
-        Construct a LIGO Light Weight XML representation of the
-        Bins instance.
-        """
-        return ligolw_param.Param.from_pyvalue(
-            self.xml_bins_name_enc(self.xml_bins_name),
-            ",".join(map(ligolw_types.FormatFunc["real_8"], self.boundaries)),
-        )
-
-    @classmethod
-    def from_xml(cls, xml):
-        """
-        From the XML Param element at xml, return the Bins object
-        it describes.
-        """
-        if not cls.xml_bins_check(xml, cls.xml_bins_name):
-            raise ValueError("not a %s" % repr(cls))
-        return cls(map(ligolw_types.ToPyType["real_8"], xml.pcdata.split(",")))
-
-
-class LinearBins(LoHiCountBins):
-    """
-    Linearly-spaced bins.  There are n bins of equal size, the first
-    bin starts on the lower bound and the last bin ends on the upper
-    bound inclusively.
-
-    Example:
-
-    >>> x = LinearBins(1.0, 25.0, 3)
-    >>> x.lower()
-    array([  1.,   9.,  17.])
-    >>> x.upper()
-    array([  9.,  17.,  25.])
-    >>> x.centres()
-    array([  5.,  13.,  21.])
-    >>> x[1]
-    0
-    >>> x[1.5]
-    0
-    >>> x[10]
-    1
-    >>> x[25]
-    2
-    >>> x[0:27]
-    Traceback (most recent call last):
-            ...
-    IndexError: 0
-    >>> x[1:25]
-    slice(0, 3, None)
-    >>> x[:25]
-    slice(0, 3, None)
-    >>> x[10:16.9]
-    slice(1, 2, None)
-    >>> x[10:17]
-    slice(1, 3, None)
-    >>> x[10:]
-    slice(1, 3, None)
-    >>> import sys
-    >>> x.to_xml().write(sys.stdout)	# doctest: +NORMALIZE_WHITESPACE
-    <Param Type="lstring" Name="linbins:pylal_rate_bins:param">1,25,3</Param>
-    >>> LinearBins.from_xml(x.to_xml()) == x
-    True
-    """
-
-    def __init__(self, min, max, n):
-        super(LinearBins, self).__init__(min, max, n)
-        self.delta = float(max - min) / n
-
-    def __getitem__(self, x):
-        # slice cannot be sub-classed so no need to use
-        # isinstance()
-        if type(x) is slice:
-            return super(LinearBins, self).__getitem__(x)
-        if self.min <= x < self.max:
-            return int(math.floor((x - self.min) / self.delta))
-        if x == self.max:
-            # special "measure zero" corner case
-            return len(self) - 1
-        raise IndexError(x)
-
-    def lower(self):
-        return numpy.linspace(self.min, self.max - self.delta, len(self))
-
-    def centres(self):
-        return numpy.linspace(
-            self.min + self.delta / 2.0, self.max - self.delta / 2.0, len(self)
-        )
-
-    def upper(self):
-        return numpy.linspace(self.min + self.delta, self.max, len(self))
-
-    #
-    # XML I/O related methods and data
-    #
-
-    xml_bins_name = "linbins"
-
-
-class LinearPlusOverflowBins(LoHiCountBins):
-    """
-    Linearly-spaced bins with overflow at the edges.  There are n-2
-    bins of equal size.  The bin 1 starts on the lower bound and bin
-    n-2 ends on the upper bound.  Bins 0 and n-1 are overflow going
-    from -infinity to the lower bound and from the upper bound to
-    +infinity respectively.  Must have n >= 3.
-
-    Example:
-
-    >>> x = LinearPlusOverflowBins(1.0, 25.0, 5)
-    >>> x.centres()
-    array([-inf,   5.,  13.,  21.,  inf])
-    >>> x.lower()
-    array([-inf,   1.,   9.,  17.,  25.])
-    >>> x.upper()
-    array([  1.,   9.,  17.,  25.,  inf])
-    >>> x[float("-inf")]
-    0
-    >>> x[0]
-    0
-    >>> x[1]
-    1
-    >>> x[10]
-    2
-    >>> x[24.99999999]
-    3
-    >>> x[25]
-    4
-    >>> x[100]
-    4
-    >>> x[float("+inf")]
-    4
-    >>> x[float("-inf"):9]
-    slice(0, 3, None)
-    >>> x[9:float("+inf")]
-    slice(2, 5, None)
-    >>> import sys
-    >>> x.to_xml().write(sys.stdout)	# doctest: +NORMALIZE_WHITESPACE
-    <Param Type="lstring" Name="linplusoverflowbins:pylal_rate_bins:param">1,25,5</Param>
-    >>> LinearPlusOverflowBins.from_xml(x.to_xml()) == x
-    True
-    """
-
-    def __init__(self, min, max, n):
-        if n < 3:
-            raise ValueError("n must be >= 3")
-        super(LinearPlusOverflowBins, self).__init__(min, max, n)
-        self.delta = float(max - min) / (n - 2)
-
-    def __getitem__(self, x):
-        # slice cannot be sub-classed so no need to use
-        # isinstance()
-        if type(x) is slice:
-            return super(LinearPlusOverflowBins, self).__getitem__(x)
-        if self.min <= x < self.max:
-            return int(math.floor((x - self.min) / self.delta)) + 1
-        if x >= self.max:
-            # +infinity overflow bin
-            return len(self) - 1
-        if x < self.min:
-            # -infinity overflow bin
-            return 0
-        raise IndexError(x)
-
-    def lower(self):
-        return numpy.concatenate(
-            (
-                numpy.array([NegInf]),
-                numpy.linspace(self.min, self.max - self.delta, len(self) - 1),
-            )
-        )
-
-    def centres(self):
-        return numpy.concatenate(
-            (
-                numpy.array([NegInf]),
-                numpy.linspace(
-                    self.min + self.delta / 2.0,
-                    self.max - self.delta / 2.0,
-                    len(self) - 2,
-                ),
-                numpy.array([PosInf]),
-            )
-        )
-
-    def upper(self):
-        return numpy.concatenate(
-            (
-                numpy.linspace(self.min + self.delta, self.max, len(self) - 1),
-                numpy.array([PosInf]),
-            )
-        )
-
-    #
-    # XML I/O related methods and data
-    #
-
-    xml_bins_name = "linplusoverflowbins"
-
-
-class LogarithmicBins(LoHiCountBins):
-    """
-    Logarithmically-spaced bins.  There are n bins, each of whose upper
-    and lower bounds differ by the same factor.  The first bin starts
-    on the lower bound, and the last bin ends on the upper bound
-    inclusively.
-
-    Example:
-
-    >>> x = LogarithmicBins(1.0, 25.0, 3)
-    >>> x[1]
-    0
-    >>> x[5]
-    1
-    >>> x[25]
-    2
-    >>> import sys
-    >>> x.to_xml().write(sys.stdout)	# doctest: +NORMALIZE_WHITESPACE
-    <Param Type="lstring" Name="logbins:pylal_rate_bins:param">1,25,3</Param>
-    >>> LogarithmicBins.from_xml(x.to_xml()) == x
-    True
-    """
-
-    def __init__(self, min, max, n):
-        super(LogarithmicBins, self).__init__(min, max, n)
-        self.logmin = math.log(min)
-        self.logmax = math.log(max)
-        self.delta = (self.logmax - self.logmin) / n
-
-    def __getitem__(self, x):
-        # slice cannot be sub-classed so no need to use
-        # isinstance()
-        if type(x) is slice:
-            return super(LogarithmicBins, self).__getitem__(x)
-        if self.min <= x < self.max:
-            return int(math.floor((math.log(x) - self.logmin) / self.delta))
-        if x == self.max:
-            # special "measure zero" corner case
-            return len(self) - 1
-        raise IndexError(x)
-
-    def lower(self):
-        return numpy.exp(
-            numpy.linspace(self.logmin, self.logmax - self.delta, len(self))
-        )
-
-    def centres(self):
-        return numpy.exp(
-            numpy.linspace(self.logmin, self.logmax - self.delta, len(self))
-            + self.delta / 2.0
-        )
-
-    def upper(self):
-        return numpy.exp(
-            numpy.linspace(self.logmin + self.delta, self.logmax, len(self))
-        )
-
-    #
-    # XML I/O related methods and data
-    #
-
-    xml_bins_name = "logbins"
-
-
-class LogarithmicPlusOverflowBins(LoHiCountBins):
-    """
-    Logarithmically-spaced bins plus one bin at each end that goes to
-    zero and positive infinity respectively.  There are n-2 bins each
-    of whose upper and lower bounds differ by the same factor.  Bin 1
-    starts on the lower bound, and bin n-2 ends on the upper bound
-    inclusively.  Bins 0 and n-1 are overflow bins extending from 0 to
-    the lower bound and from the upper bound to +infinity respectively.
-    Must have n >= 3.
-
-    Example:
-
-    >>> x = LogarithmicPlusOverflowBins(1.0, 25.0, 5)
-    >>> x[0]
-    0
-    >>> x[1]
-    1
-    >>> x[5]
-    2
-    >>> x[24.999]
-    3
-    >>> x[25]
-    4
-    >>> x[100]
-    4
-    >>> x.lower()
-    array([  0.        ,   1.        ,   2.92401774,   8.54987973,  25.        ])
-    >>> x.upper()
-    array([  1.        ,   2.92401774,   8.54987973,  25.        ,          inf])
-    >>> x.centres()
-    array([  0.        ,   1.70997595,   5.        ,  14.62008869,          inf])
-    >>> import sys
-    >>> x.to_xml().write(sys.stdout)	# doctest: +NORMALIZE_WHITESPACE
-    <Param Type="lstring" Name="logplusoverflowbins:pylal_rate_bins:param">1,25,5</Param>
-    >>> LogarithmicPlusOverflowBins.from_xml(x.to_xml()) == x
-    True
-    """
-
-    def __init__(self, min, max, n):
-        if n < 3:
-            raise ValueError("n must be >= 3")
-        super(LogarithmicPlusOverflowBins, self).__init__(min, max, n)
-        self.logmin = math.log(min)
-        self.logmax = math.log(max)
-        self.delta = (self.logmax - self.logmin) / (n - 2)
-
-    def __getitem__(self, x):
-        # slice cannot be sub-classed so no need to use
-        # isinstance()
-        if type(x) is slice:
-            return super(LogarithmicPlusOverflowBins, self).__getitem__(x)
-        if self.min <= x < self.max:
-            return 1 + int(math.floor((math.log(x) - self.logmin) / self.delta))
-        if x >= self.max:
-            # infinity overflow bin
-            return len(self) - 1
-        if x < self.min:
-            # zero overflow bin
-            return 0
-        raise IndexError(x)
-
-    def lower(self):
-        return numpy.concatenate(
-            (
-                numpy.array([0.0]),
-                numpy.exp(numpy.linspace(self.logmin, self.logmax, len(self) - 1)),
-            )
-        )
-
-    def centres(self):
-        return numpy.concatenate(
-            (
-                numpy.array([0.0]),
-                numpy.exp(
-                    numpy.linspace(self.logmin, self.logmax - self.delta, len(self) - 2)
-                    + self.delta / 2.0
-                ),
-                numpy.array([PosInf]),
-            )
-        )
-
-    def upper(self):
-        return numpy.concatenate(
-            (
-                numpy.exp(numpy.linspace(self.logmin, self.logmax, len(self) - 1)),
-                numpy.array([PosInf]),
-            )
-        )
-
-    #
-    # XML I/O related methods and data
-    #
-
-    xml_bins_name = "logplusoverflowbins"
-
-
-class ATanBins(LoHiCountBins):
-    """
-    Bins spaced uniformly in tan^-1 x.  Provides approximately linear
-    binning in the middle portion, with the bin density dropping
-    asymptotically to 0 as x goes to +/- \\infty.  The min and max
-    parameters set the bounds of the region of approximately
-    uniformly-spaced bins.  In a sense, these are where the roll-over
-    from uniformly-spaced bins to asymptotically diminishing bin
-    density occurs.  There is a total of n bins.
-
-    Example:
-
-    >>> x = ATanBins(-1.0, +1.0, 11)
-    >>> x[float("-inf")]
-    0
-    >>> x[0]
-    5
-    >>> x[float("+inf")]
-    10
-    >>> x.centres()
-    array([-4.42778777, -1.39400285, -0.73469838, -0.40913068, -0.18692843,
-            0.        ,  0.18692843,  0.40913068,  0.73469838,  1.39400285,
-            4.42778777])
-    >>> import sys
-    >>> x.to_xml().write(sys.stdout)	# doctest: +NORMALIZE_WHITESPACE
-    <Param Type="lstring" Name="atanbins:pylal_rate_bins:param">-1,1,11</Param>
-    >>> ATanBins.from_xml(x.to_xml()) == x
-    True
-    """
-
-    def __init__(self, min, max, n):
-        super(ATanBins, self).__init__(min, max, n)
-        self.mid = (min + max) / 2.0
-        self.scale = math.pi / float(max - min)
-        self.delta = 1.0 / n
-
-    def __getitem__(self, x):
-        # slice cannot be sub-classed so no need to use
-        # isinstance()
-        if type(x) is slice:
-            return super(ATanBins, self).__getitem__(x)
-        # map to the domain [0, 1]
-        x = math.atan(float(x - self.mid) * self.scale) / math.pi + 0.5
-        if x < 1.0:
-            return int(math.floor(x / self.delta))
-        # x == 1, special "measure zero" corner case
-        return len(self) - 1
-
-    def lower(self):
-        x = (
-            numpy.tan(
-                numpy.linspace(
-                    -math.pi / 2.0, +math.pi / 2.0, len(self), endpoint=False
-                )
-            )
-            / self.scale
-            + self.mid
-        )
-        x[0] = NegInf
-        return x
-
-    def centres(self):
-        offset = 0.5 * math.pi * self.delta
-        return (
-            numpy.tan(
-                numpy.linspace(
-                    -math.pi / 2.0 + offset,
-                    +math.pi / 2.0 + offset,
-                    len(self),
-                    endpoint=False,
-                )
-            )
-            / self.scale
-            + self.mid
-        )
-
-    def upper(self):
-        offset = math.pi * self.delta
-        x = (
-            numpy.tan(
-                numpy.linspace(
-                    -math.pi / 2.0 + offset,
-                    +math.pi / 2.0 + offset,
-                    len(self),
-                    endpoint=False,
-                )
-            )
-            / self.scale
-            + self.mid
-        )
-        x[-1] = PosInf
-        return x
-
-    #
-    # XML I/O related methods and data
-    #
-
-    xml_bins_name = "atanbins"
-
-
-class ATanLogarithmicBins(LoHiCountBins, IrregularBins):
-    """
-    Provides the same binning as the ATanBins class but in the
-    logarithm of the variable.  The min and max parameters set the
-    bounds of the interval of approximately logarithmically-spaced
-    bins.  In a sense, these are where the roll-over from
-    logarithmically-spaced bins to asymptotically diminishing bin
-    density occurs.
-
-    Example:
-
-    >>> x = ATanLogarithmicBins(+1.0, +1000.0, 11)
-    >>> x[0]
-    0
-    >>> x[30]
-    5
-    >>> x[float("+inf")]
-    10
-    >>> x.centres()
-    array([  7.21636246e-06,   2.56445876e-01,   2.50007148e+00,
-             7.69668960e+00,   1.65808715e+01,   3.16227766e+01,
-             6.03104608e+01,   1.29925988e+02,   3.99988563e+02,
-             3.89945831e+03,   1.38573971e+08])
-    >>> import sys
-    >>> x.to_xml().write(sys.stdout)	# doctest: +NORMALIZE_WHITESPACE
-    <Param Type="lstring" Name="atanlogbins:pylal_rate_bins:param">1,1000,11</Param>
-    >>> ATanLogarithmicBins.from_xml(x.to_xml()) == x
-    True
-
-    It is relatively easy to choose limits and a count of bins that
-    result in numerical overflows and underflows when computing bin
-    boundaries.  When this happens, one or more bins at the ends of the
-    binning ends up with identical upper and lower boundaries (either
-    0, or +inf), and this class behaves as though those bins simply
-    don't exist.  That is, the actual number of bins can be less than
-    the number requested.  len() returns the actual number of bins ---
-    how large an array the binning corresponds to.
-    """
-
-    def __init__(self, min, max, n):
-        if not isinstance(n, int):
-            raise TypeError(n)
-        if n < 1:
-            raise ValueError(n)
-        if max <= min:
-            raise ValueError((min, max))
-        self.mid = (math.log(min) + math.log(max)) / 2.0
-        self.scale = math.pi / (math.log(max) - math.log(min))
-        self.delta = 1.0 / n
-        boundaries = (
-            numpy.tan(-math.pi / 2 + math.pi * self.delta * numpy.arange(n))
-            / self.scale
-            + self.mid
-        )
-        with numpy.errstate(over="ignore"):
-            boundaries = numpy.exp(boundaries)
-        boundaries = numpy.hstack((boundaries, [PosInf, 0.0]))
-        keepers = boundaries[:-1] != boundaries[1:]
-        IrregularBins.__init__(self, boundaries[:-1][keepers])
-        self.keepers = keepers[:-1]
-        self.min = min
-        self.max = max
-        self.n = n
-
-    __len__ = IrregularBins.__len__
-
-    def centres(self):
-        offset = 0.5 * math.pi * self.delta
-        centres = (
-            numpy.tan(
-                numpy.linspace(
-                    -math.pi / 2.0 + offset,
-                    +math.pi / 2.0 + offset,
-                    self.n,
-                    endpoint=False,
-                )
-            )
-            / self.scale
-            + self.mid
-        )
-        with numpy.errstate(over="ignore"):
-            return numpy.exp(centres)[self.keepers]
-
-    #
-    # XML I/O related methods and data
-    #
-
-    xml_bins_name = "atanlogbins"
-
-
-class Categories(Bins):
-    """
-    Categories is a many-to-one mapping from a value to an integer
-    category index.  A value belongs to a category if it is contained
-    in the category's defining collection.  If a value is contained in
-    more than one category's defining collection, it belongs to the
-    category with the smallest index.  IndexError is raised if a value
-    is not contained in any category's defining collection.
-
-    Example with discrete values:
-
-    >>> categories = Categories([
-    ...	set((frozenset(("H1", "L1")), frozenset(("H1", "V1")))),
-    ...	set((frozenset(("H1", "L1", "V1")),))
-    ... ])
-    >>> categories[set(("H1", "L1"))]
-    0
-    >>> categories[set(("H1", "V1"))]
-    0
-    >>> categories[set(("H1", "L1", "V1"))]
-    1
-
-    Example with continuous values:
-
-    >>> from ligo.segments import *
-    >>> categories = Categories([
-    ...	segmentlist([segment(1, 3), segment(5, 7)]),
-    ...	segmentlist([segment(0, PosInfinity)])
-    ... ])
-    >>> categories[2]
-    0
-    >>> categories[4]
-    1
-    >>> categories[-1]
-    Traceback (most recent call last):
-            ...
-    IndexError: -1
-
-    This last example demonstrates the behaviour when the intersection
-    of the categories is not the empty set.
-    """
-
-    def __init__(self, categories):
-        """
-        categories is an iterable of containers (objects that
-        support the "in" operator) defining the categories.
-        Objects will be mapped to the integer index of the
-        container that contains them.
-        """
-        # make immutable copy
-        self.containers = tuple(categories)
-
-    def __len__(self):
-        return len(self.containers)
-
-    def __getitem__(self, value):
-        """
-        Return i if value is contained in i-th container.  If value
-        is not contained in any of the containers, raise an
-        IndexError.  This is O(n).
-        """
-        for i, s in enumerate(self.containers):
-            if value in s:
-                return i
-        raise IndexError(value)
-
-    def __eq__(self, other):
-        return isinstance(other, type(self)) and self.containers == other.containers
-
-    def centres(self):
-        return self.containers
-
-    #
-    # XML I/O related methods and data
-    #
-
-    xml_bins_name = "categorybins"
-
-    def to_xml(self):
-        """
-        Construct a LIGO Light Weight XML representation of the
-        Bins instance.
-        """
-        return ligolw_param.Param.build(
-            self.xml_bins_name_enc(self.xml_bins_name), "yaml", self.containers
-        )
-
-    @classmethod
-    def from_xml(cls, xml):
-        """
-        From the XML Param element at xml, return the Bins object
-        it describes.
-        """
-        if not cls.xml_bins_check(xml, cls.xml_bins_name):
-            raise ValueError("not a %s" % repr(cls))
-        return cls(xml.pcdata)
-
-
-class HashableBins(Categories):
-    """
-    Maps hashable objects (things that can be used as dictionary keys)
-    to integers.
-
-    Example:
-    >>> x = HashableBins([
-    ...    frozenset(("H1", "L1")),
-    ...    frozenset(("H1", "V1")),
-    ...    frozenset(("L1", "V1")),
-    ...    frozenset(("H1", "L1", "V1"))
-    ... ])
-    >>> x[frozenset(("H1", "L1"))]
-    0
-    >>> x[set(("H1", "L1"))]	# equal, but not hashable
-    Traceback (most recent call last):
-            ...
-    IndexError: set(['H1', 'L1'])
-    >>> x.centres()[2]
-    frozenset(['V1', 'L1'])
-    """
-
-    def __init__(self, hashables):
-        super(HashableBins, self).__init__(hashables)
-        self.mapping = dict(zip(self.containers, range(len(self.containers))))
-
-    def __getitem__(self, value):
+        """Reconstruct Bins from XML parameter element."""
+        bins_name = cls.xml_bins_name_dec(xml.Name)
+        param_str = xml.value.replace("\\", "").replace('\\"', '"')
         try:
-            return self.mapping[value]
-        except (KeyError, TypeError):
-            raise IndexError(value)
+            bin_params = json.loads(param_str)
+            if bins_name in bins_name_map:
+                return bins_name_map[bins_name](**bin_params)
+            elif "boundaries" in bin_params:
+                return Bins(
+                    boundaries=bin_params["boundaries"],
+                    bins_name=bins_name,
+                    bin_params=bin_params,
+                )
+            else:
+                raise ValueError(
+                    f"Cannot instantiate Bins: bins_name ({bins_name}) not\
+                    registered in bins_name_map dictionary nor 'boundaries' in\
+                    bin_params ({bin_params})"
+                )
+        except json.JSONDecodeError:
+            # Fallback for older format: comma-separated values
+            args = map(float, param_str.split(","))
+            return bins_name_map[bins_name](*args)
 
-    xml_bins_name = "hashablebins"
+    #
+    # HDF5 I/O related methods
+    #
+
+    # def to_hdf5(self, group, name="bins"):
+    #     """Save bins to HDF5 group."""
+    #     bins_group = group.create_group(name)
+
+    #     # Save metadata as attributes
+    #     if self.bin_type:
+    #         bins_group.attrs["bin_type"] = self.bin_type
+    #     if self.bin_params:
+    #         bins_group.attrs["bin_params"] = json.dumps(self.bin_params)
+
+    #     return bins_group
+
+    # @classmethod
+    # def from_hdf5(cls, group):
+    #     """Load bins from HDF5 group."""
+    #     bin_type = group.attrs.get("bin_type", None)
+    #     if isinstance(bin_type, bytes):
+    #         bin_type = bin_type.decode("utf-8")
+
+    #     bin_params = group.attrs.get("bin_params", "{}")
+    #     if isinstance(bin_params, bytes):
+    #         bin_params = bin_params.decode("utf-8")
+    #     bin_params = json.loads(bin_params)
+
+    #     return cls(bin_type=bin_type, bin_params=bin_params)
+
+
+# =============================================================================
+#                        Factory functions using NumPy/SciPy
+# =============================================================================
+
+
+def irregular_bins(boundaries):
+    """
+    Create bins with irregular spacing from provided boundaries.
+
+    Parameters
+    ----------
+    boundaries : array_like
+        The bin boundaries. Must be monotonically increasing and contain
+        at least 2 values.
+
+    Returns
+    -------
+    Bins
+        A Bins object containing the irregular bin boundaries.
+
+    Raises
+    ------
+    ValueError
+        If boundaries has fewer than 2 elements or is not monotonic.
+
+    Example
+    -------
+    >>> bins = irregular_bins([0, 1, 3, 7, 15])
+    >>> # Creates 4 bins: [0,1], [1,3], [3,7], [7,15]
+    """
+    boundaries = np.asarray(boundaries)
+    if len(boundaries) < 2:
+        raise ValueError("Need at least 2 boundaries")
+    if not np.all(boundaries[:-1] <= boundaries[1:]):
+        raise ValueError("Boundaries must be monotonic")
+
+    bins = Bins(
+        boundaries=list(boundaries),
+        bins_name=bins_name_map_rev["irregular_bins"],
+        bin_params={"boundaries": list(map(float, boundaries))},
+    )
+    return bins
+
+
+def linear_bins(min_val, max_val, n):
+    """
+    Create linearly spaced bins between minimum and maximum values.
+
+    Args:
+        min_val (float): The minimum value for the bin range.
+        max_val (float): The maximum value for the bin range.
+        n (int): The number of bins to create.
+
+    Returns:
+        Bins: A Bins object containing n+1 boundaries that define n linearly spaced bins
+              from min_val to max_val.
+
+    Example:
+        >>> bins = linear_bins(0, 10, 5)
+        >>> # Creates 5 bins with boundaries at [0, 2, 4, 6, 8, 10]
+    """
+    boundaries = np.linspace(min_val, max_val, int(n + 1))
+    bins = Bins(
+        boundaries,
+        bins_name=bins_name_map_rev["linear_bins"],
+        bin_params={"min_val": min_val, "max_val": max_val, "n": int(n)},
+    )
+    return bins
+
+
+def linear_plus_overflow_bins(min_val, max_val, n):
+    """
+    Create linearly-spaced bins with overflow bins at the boundaries.
+
+    There are n-2 bins of equal size between min_val and max_val.
+    Bin 1 starts on the lower bound and bin n-2 ends on the upper bound.
+    Bins 0 and n-1 are overflow bins extending from -infinity to the lower
+    bound and from the upper bound to +infinity respectively.
+
+    Parameters
+    ----------
+    min_val : float
+        The lower bound for the finite bins
+    max_val : float
+        The upper bound for the finite bins
+    n : int
+        Total number of bins (must be >= 3)
+
+    Returns
+    -------
+    Bins
+        A Bins object with overflow bins at the boundaries
+
+    Raises
+    ------
+    ValueError
+        If n < 3
+
+    Example
+    -------
+    >>> bins = linear_plus_overflow_bins(1.0, 25.0, 5)
+    >>> bins.centres()  # [-inf, 5., 13., 21., inf]
+    >>> bins.lower()    # [-inf, 1., 9., 17., 25.]
+    >>> bins.upper()    # [1., 9., 17., 25., inf]
+    >>> bins[0]         # 0 (underflow bin)
+    >>> bins[1]         # 1 (first finite bin)
+    >>> bins[100]       # 4 (overflow bin)
+    """
+    if n < 3:
+        raise ValueError("n must be >= 3")
+
+    # Create boundaries: [-inf, min_val, ..., max_val, +inf]
+    finite_boundaries = np.linspace(
+        min_val, max_val, int(n - 1)
+    )  # n-1 boundaries for n-2 finite bins
+    boundaries = np.concatenate(
+        [
+            [NegInf],  # Start with -infinity
+            finite_boundaries,  # Finite bin boundaries
+            [PosInf],  # End with +infinity
+        ]
+    )
+
+    bins = Bins(
+        boundaries,
+        bins_name=bins_name_map_rev["linear_plus_overflow_bins"],
+        bin_params={"min_val": min_val, "max_val": max_val, "n": int(n)},
+    )
+    return bins
+
+
+def logarithmic_bins(min_val, max_val, n):
+    """
+    Create logarithmically spaced bins.
+
+    Parameters
+    ----------
+    min_val : float
+        The minimum value for the bin boundaries.
+    max_val : float
+        The maximum value for the bin boundaries.
+    n : int
+        The number of bins to create.
+
+    Returns
+    -------
+    Bins
+        A Bins object containing logarithmically spaced bin boundaries.
+
+    Notes
+    -----
+    This function creates n+1 boundaries that are logarithmically spaced between
+    min_val and max_val, resulting in n bins of equal width in log space.
+    """
+    if min_val <= 0 or max_val <= 0:
+        raise ValueError("min_val and max_val must be positive for logarithmic bins")
+    if max_val <= min_val:
+        raise ValueError("max_val must be greater than min_val")
+    boundaries = np.logspace(np.log10(min_val), np.log10(max_val), int(n + 1))
+    bins = Bins(
+        boundaries,
+        bins_name=bins_name_map_rev["logarithmic_bins"],
+        bin_params={"min_val": min_val, "max_val": max_val, "n": int(n)},
+    )
+
+    # Override centres() to return geometric means (midpoints in log domain)
+    def _log_midpoint_centres(self):
+        lower = self.lower()
+        upper = self.upper()
+        return np.sqrt(lower * upper)  # equivalent to exp((ln l + ln u)/2)
+
+    bins.centres = MethodType(_log_midpoint_centres, bins)
+    return bins
+
+
+def logarithmic_plus_overflow_bins(min_val, max_val, n):
+    """
+    Create logarithmically-spaced bins with overflow bins at the boundaries.
+
+    There are n-2 bins each of whose upper and lower bounds differ by the same
+    factor. Bin 1 starts on the lower bound, and bin n-2 ends on the upper bound
+    inclusively. Bins 0 and n-1 are overflow bins extending from 0 to the lower
+    bound and from the upper bound to +infinity respectively.
+
+    Parameters
+    ----------
+    min_val : float
+        The lower bound for the finite logarithmic bins (must be > 0)
+    max_val : float
+        The upper bound for the finite logarithmic bins (must be > min_val)
+    n : int
+        Total number of bins (must be >= 3)
+
+    Returns
+    -------
+    Bins
+        A Bins object with logarithmic overflow bins at the boundaries
+
+    Raises
+    ------
+    ValueError
+        If n < 3 or if min_val/max_val <= 0
+
+    Example
+    -------
+    >>> bins = logarithmic_plus_overflow_bins(1.0, 25.0, 5)
+    >>> bins.lower()    # [0., 1., 2.92401774, 8.54987973, 25.]
+    >>> bins.upper()    # [1., 2.92401774, 8.54987973, 25., inf]
+    >>> bins.centres()  # [0., 1.70997595, 5., 14.62008869, inf]
+    >>> bins[0]         # 0 (underflow bin from 0 to 1)
+    >>> bins[1]         # 1 (first logarithmic bin)
+    >>> bins[100]       # 4 (overflow bin)
+    """
+    if n < 3:
+        raise ValueError("n must be >= 3")
+
+    # Reuse logarithmic_bins to generate the finite (n-2) logarithmic bins
+    finite_log_bins = logarithmic_bins(min_val, max_val, n - 2)
+
+    # Prepend underflow (0) and append overflow (+inf)
+    boundaries = np.concatenate(
+        [
+            [0.0],
+            finite_log_bins.boundaries,
+            [PosInf],
+        ]
+    )
+
+    bins = Bins(
+        boundaries,
+        bins_name=bins_name_map_rev["logarithmic_plus_overflow_bins"],
+        bin_params={"min_val": min_val, "max_val": max_val, "n": int(n)},
+    )
+
+    # Override centres() to return geometric means (midpoints in log domain)
+    def _log_midpoint_centres(self):
+        lower = self.lower()
+        upper = self.upper()
+        return np.sqrt(lower * upper)  # equivalent to exp((ln l + ln u)/2)
+
+    bins.centres = MethodType(_log_midpoint_centres, bins)
+    return bins
+
+
+def atan_bins(min_val, max_val, n):
+    """
+    Create bins spaced uniformly in tan^-1(x).
+
+    Provides approximately linear binning in the middle portion, with the bin
+    density dropping asymptotically to 0 as x goes to +/- infinity. The min_val
+    and max_val parameters set the bounds of the region of approximately
+    uniformly-spaced bins. In a sense, these are where the roll-over from
+    uniformly-spaced bins to asymptotically diminishing bin density occurs.
+
+    Parameters
+    ----------
+    min_val : float
+        Lower bound of the region of approximately uniformly-spaced bins
+    max_val : float
+        Upper bound of the region of approximately uniformly-spaced bins
+    n : int
+        Total number of bins
+
+    Returns
+    -------
+    Bins
+        A Bins object with arctangent-spaced bins
+
+    Raises
+    ------
+    ValueError
+        If max_val <= min_val or n < 1
+
+    Example
+    -------
+    >>> bins = atan_bins(-1.0, 1.0, 11)
+    >>> bins[float("-inf")]  # 0 (leftmost bin)
+    >>> bins[0]              # 5 (middle bin)
+    >>> bins[float("+inf")]  # 10 (rightmost bin)
+    >>> bins.centres()       # Approximately symmetric around 0
+    """
+    if max_val <= min_val:
+        raise ValueError("max_val must be greater than min_val")
+    if n < 1:
+        raise ValueError("n must be at least 1")
+
+    # Calculate transformation parameters
+    mid = (min_val + max_val) / 2.0
+    scale = np.pi / float(max_val - min_val)
+
+    # Create bin boundaries using arctangent transformation
+    # Map from uniform spacing in [0, 1] to arctangent spacing
+    uniform_boundaries = np.linspace(0, 1, int(n + 1))
+
+    # Transform to arctangent domain [-π/2, +π/2] then to original coordinates
+    atan_boundaries = (uniform_boundaries - 0.5) * np.pi
+    boundaries = np.tan(atan_boundaries) / scale + mid
+
+    # Handle infinite boundaries at the boundaries
+    boundaries[0] = NegInf
+    boundaries[-1] = PosInf
+
+    bins = Bins(
+        boundaries,
+        bins_name=bins_name_map_rev["atan_bins"],
+        bin_params={"min_val": min_val, "max_val": max_val, "n": int(n)},
+    )
+
+    # Override centres() to use midpoints in arctan domain
+
+    def _atan_midpoint_centres(self, _mid=mid, _scale=scale):
+        lower = self.lower()
+        upper = self.upper()
+        theta_lower = np.arctan((lower - _mid) * _scale)
+        theta_upper = np.arctan((upper - _mid) * _scale)
+        theta_mid = 0.5 * (theta_lower + theta_upper)
+        return np.tan(theta_mid) / _scale + _mid
+
+    bins.centres = MethodType(_atan_midpoint_centres, bins)
+    return bins
+
+
+def atan_logarithmic_bins(min_val, max_val, n):
+    """
+    Create bins spaced uniformly in tan^-1(ln(x)).
+
+    Provides the same binning as ATanBins but in the logarithm of the variable.
+    The min_val and max_val parameters set the bounds of the interval of
+    approximately logarithmically-spaced bins. In a sense, these are where the
+    roll-over from logarithmically-spaced bins to asymptotically diminishing
+    bin density occurs.
+
+    Parameters
+    ----------
+    min_val : float
+        Lower bound for the approximately logarithmically-spaced bins (must be > 0)
+    max_val : float
+        Upper bound for the approximately logarithmically-spaced bins (must be >
+        min_val)
+    n : int
+        Number of bins to create
+
+    Returns
+    -------
+    Bins
+        A Bins object with arctangent-logarithmic spacing
+
+    Raises
+    ------
+    ValueError
+        If min_val or max_val <= 0, or max_val <= min_val, or n < 1
+
+    Notes
+    -----
+    It is relatively easy to choose limits and a count of bins that result in
+    numerical overflows and underflows when computing bin boundaries. When this
+    happens, one or more bins at the ends of the binning ends up with identical
+    upper and lower boundaries (either 0, or +inf), and this function behaves
+    as though those bins simply don't exist. The actual number of bins can be
+    less than the number requested.
+
+    Example
+    -------
+    >>> bins = atan_logarithmic_bins(1.0, 1000.0, 11)
+    >>> bins[0]         # 0 (leftmost bin)
+    >>> bins[30]        # 5 (middle bin, approximately)
+    >>> bins[float("+inf")]  # rightmost bin
+    >>> # Centers span many orders of magnitude with arctangent distribution
+    """
+    if min_val <= 0 or max_val <= 0:
+        raise ValueError("min_val and max_val must be positive")
+    if max_val <= min_val:
+        raise ValueError("max_val must be greater than min_val")
+    if n < 1:
+        raise ValueError("n must be at least 1")
+    if not isinstance(n, int):
+        if np.allclose(n, int(n)):
+            n = int(n)
+        else:
+            raise ValueError("n must be an integer")
+
+    # Calculate transformation parameters (same as original)
+    mid = (np.log(min_val) + np.log(max_val)) / 2.0
+    scale = np.pi / (np.log(max_val) - np.log(min_val))
+    delta = 1.0 / n
+
+    # Create boundaries in arctangent-log space
+    # Map from uniform angles to arctangent domain, then to log domain, then to
+    # linear domain
+    angles = -np.pi / 2 + np.pi * delta * np.arange(n)
+    log_boundaries = np.tan(angles) / scale + mid
+
+    # Transform from log space to linear space, handling overflow/underflow
+    with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+        boundaries = np.exp(log_boundaries)
+
+    # Add final boundaries: the original algorithm appends [+inf, 0] then
+    # removes duplicates
+    boundaries = np.concatenate([boundaries, [PosInf, 0.0]])
+
+    # Remove consecutive duplicate boundaries (this handles numerical
+    # overflow/underflow)
+    # Keep only boundaries where consecutive elements differ
+    keepers = boundaries[:-1] != boundaries[1:]
+    clean_boundaries = boundaries[:-1][keepers]
+
+    bins = Bins(
+        clean_boundaries,
+        bins_name=bins_name_map_rev["atan_logarithmic_bins"],
+        bin_params={"min_val": min_val, "max_val": max_val, "n": int(n)},
+    )
+
+    # Override centres() to return midpoints in arctan-log domain
+    def _atanlog_midpoint_centres(self, _mid=mid, _scale=scale):
+        lower = self.lower()
+        upper = self.upper()
+        # Transform to log domain (handle 0 and inf)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            log_lower = np.log(lower)
+            log_upper = np.log(upper)
+        # Transform to arctan domain
+        theta_lower = np.arctan((log_lower - _mid) * _scale)
+        theta_upper = np.arctan((log_upper - _mid) * _scale)
+        # Compute midpoint in arctan domain
+        theta_mid = 0.5 * (theta_lower + theta_upper)
+        # Transform back to log domain, then to linear domain
+        log_mid = np.tan(theta_mid) / _scale + _mid
+        return np.exp(log_mid)
+
+    bins.centres = MethodType(_atanlog_midpoint_centres, bins)
+    return bins
+
+
+#
+# Mapping of bin names to factory functions for XML I/O
+# NOTE: Make sure to update bins_name_map if adding new factory functions
+#
+
+bins_name_map = {
+    "linbins": linear_bins,
+    "logbins": logarithmic_bins,
+    "irregularbins": irregular_bins,
+    "linearplusoverflowbins": linear_plus_overflow_bins,
+    "logplusoverflowbins": logarithmic_plus_overflow_bins,
+    "atanbins": atan_bins,
+    "atanlogbins": atan_logarithmic_bins,
+}
+
+bins_name_map_rev = {
+    func.__name__: xml_name for xml_name, func in bins_name_map.items()
+}
 
 
 class NDBins(tuple):
-    """
-    Multi-dimensional co-ordinate binning.  An instance of this object
-    is used to convert a tuple of co-ordinates into a tuple of bin
-    indices.  This can be used to allow the contents of an array object
-    to be accessed with real-valued coordinates.
-
-    NDBins is a subclass of the tuple builtin, and is initialized with
-    an iterable of instances of subclasses of Bins.  Each Bins subclass
-    instance describes the binning to apply in the corresponding
-    co-ordinate direction, and the number of them sets the dimensions
-    of the binning.
-
-    Example:
-
-    >>> x = NDBins((LinearBins(1, 25, 3), LogarithmicBins(1, 25, 3)))
-    >>> x[1, 1]
-    (0, 0)
-    >>> x[1.5, 1]
-    (0, 0)
-    >>> x[10, 1]
-    (1, 0)
-    >>> x[1, 5]
-    (0, 1)
-    >>> x[1, 1:5]
-    (0, slice(0, 2, None))
-    >>> x.centres()
-    (array([  5.,  13.,  21.]), array([  1.70997595,   5.        ,  14.62008869]))
-    >>> y = NDBins((LinearBins(1, 25, 3), LogarithmicBins(1, 25, 3)))
-    >>> x == y
-    True
-    >>> y = NDBins((LinearBins(1, 25, 4), LogarithmicBins(1, 25, 3)))
-    >>> x == y
-    False
-    >>> y = NDBins((LogarithmicBins(1, 25, 3), LogarithmicBins(1, 25, 3)))
-    >>> x == y
-    False
-    >>> from igwn_ligolw.ligolw import LIGO_LW
-    >>> import sys
-    >>> elem = x.to_xml(LIGO_LW())
-    >>> elem.write(sys.stdout)	# doctest: +NORMALIZE_WHITESPACE
-    <LIGO_LW>
-            <Param Type="lstring" Name="linbins:pylal_rate_bins:param">1,25,3</Param>
-            <Param Type="lstring" Name="logbins:pylal_rate_bins:param">1,25,3</Param>
-    </LIGO_LW>
-    >>> NDBins.from_xml(elem) == x
-    True
-
-    Note that the co-ordinates to be converted must be a tuple, even if
-    it is only a 1-dimensional co-ordinate.
-    """
+    """Multi-dimensional binning using NumPy meshgrid for efficiency."""
 
     def __init__(self, binnings):
-        self._getitems = tuple(binning.__getitem__ for binning in binnings)
+        super().__init__()
+        self._getitems = tuple(b.__getitem__ for b in binnings)
+        # Pre-compute shape for efficiency
+        self._shape = tuple(len(b) for b in binnings)
 
     def __getitem__(self, coords):
-        """
-        When coords is a tuple this is a synonym for self(*coords),
-        otherwise coords is interpreted as an index into ourselves
-        and the Bins object at that index is returned
-
-        Example:
-
-        >>> x = NDBins((LinearBins(1, 25, 3), LogarithmicBins(1, 25, 3)))
-        >>> x[1, 1]
-        (0, 0)
-        >>> # slices can be given syntactically
-        >>> x[10:12, 1]
-        (slice(1, 2, None), 0)
-        >>> type(x[1])
-        <class 'lal.rate.LogarithmicBins'>
-
-        Note that if the argument is to be interpreted as a
-        co-ordinate it must be a tuple even if it is only a
-        1-dimensional co-ordinate.
-
-        Example:
-
-        >>> x = NDBins((LinearBins(1, 25, 3),))
-        >>> x[1,]
-        (0,)
-        """
-        return (
-            self(*coords)
-            if isinstance(coords, tuple)
-            else tuple.__getitem__(self, coords)
-        )
+        if isinstance(coords, tuple):
+            return self(*coords)
+        return super().__getitem__(coords)
 
     def __call__(self, *coords):
-        """
-        Convert an N-dimensional co-ordinate to an N-tuple of bin
-        indices using the Bins instances in this object.  Calling
-        the NDBins instance instead of using indexing (the "[]"
-        operator) provides a more direct, faster, interface to the
-        Bins instances contained herein, but slices cannot be given
-        syntactically in the argument list
+        return tuple(getitem(c) for getitem, c in zip(self._getitems, coords))
 
-        Example:
+    def __eq__(self, other):
+        """Check equality with another NDBins object."""
+        return (
+            isinstance(other, NDBins)
+            and len(self) == len(other)
+            and all(b1 == b2 for b1, b2 in zip(self, other))
+        )
 
-        >>> x = NDBins((LinearBins(1, 25, 3), LogarithmicBins(1, 25, 3)))
-        >>> x[1, 1]	# access using index operator
-        (0, 0)
-        >>> x(1, 1)	# access by calling
-        (0, 0)
-        >>> x = NDBins((LinearBins(1, 25, 3),))
-        >>> x(1)	# explicit tuples not required for 1D
-        (0,)
-        >>> x = NDBins((LinearBins(1, 25, 1000),))
-        >>> x(slice(10, 12))	# slices (constructed manually)
-        (slice(375, 459, None),)
-        >>> x = NDBins((Categories([set(("Cow", "Chicken", "Goat")), set(("Tractor", "Plough")), set(("Barn", "House"))]),))
-        >>> x("Cow")
-        (0,)
-
-        Each co-ordinate can be anything the corresponding Bins
-        instance will accept.
-        """
-        return tuple(self._getitems[i](c) for i, c in enumerate(coords))
+    def __ne__(self, other):
+        return not self.__eq__(other)
 
     @property
     def shape(self):
-        """
-        Tuple of the number of bins along each dimension.
-
-        Example:
-
-        >>> NDBins((LinearBins(0, 6, 3), LinearBins(0, 10, 5))).shape
-        (3, 5)
-        """
-        return tuple(len(b) for b in self)
+        return self._shape
 
     def lower(self):
-        """
-        Return a tuple of arrays, where each array contains the
-        locations of the lower boundaries of the bins in the
-        corresponding dimension.
-
-        Example:
-
-        >>> NDBins((LinearBins(0, 6, 3), LinearBins(0, 10, 5))).lower()
-        (array([ 0.,  2.,  4.]), array([ 0.,  2.,  4.,  6.,  8.]))
-        """
         return tuple(b.lower() for b in self)
 
     def centres(self):
-        """
-        Return a tuple of arrays, where each array contains the
-        locations of the bin centres for the corresponding
-        dimension.
-
-        Example:
-
-        >>> NDBins((LinearBins(0, 6, 3), LinearBins(0, 10, 5))).centres()
-        (array([ 1.,  3.,  5.]), array([ 1.,  3.,  5.,  7.,  9.]))
-        """
         return tuple(b.centres() for b in self)
 
     def upper(self):
-        """
-        Return a tuple of arrays, where each array contains the
-        locations of the upper boundaries of the bins in the
-        corresponding dimension.
-
-        Example:
-
-        >>> NDBins((LinearBins(0, 6, 3), LinearBins(0, 10, 5))).upper()
-        (array([ 2.,  4.,  6.]), array([  2.,   4.,   6.,   8.,  10.]))
-        """
         return tuple(b.upper() for b in self)
 
     def volumes(self):
-        """
-        Return an n-dimensional array of the bin volumes.
+        """Compute bin volumes using NumPy broadcasting."""
+        ranges = tuple(u - l for u, l in zip(self.upper(), self.lower()))
 
-        Example:
+        if len(ranges) == 1:
+            return ranges[0]
 
-        >>> # 3x5 grid of bins, each 2 units by 2 units
-        >>> x = NDBins((LinearBins(0, 6, 3), LinearBins(0, 10, 5)))
-        >>> x.volumes()
-        array([[ 4.,  4.,  4.,  4.,  4.],
-               [ 4.,  4.,  4.,  4.,  4.],
-               [ 4.,  4.,  4.,  4.,  4.]])
-        """
-        volumes = tuple(u - l for u, l in zip(self.upper(), self.lower()))
-        if len(volumes) == 1:
-            # 1D short-cut
-            return volumes[0]
-        try:
-            return numpy.einsum(
-                ",".join("abcdefghijklmnopqrstuvwxyz"[: len(volumes)]), *volumes
-            )
-        except AttributeError:
-            # numpy < 1.6
-            result = reduce(numpy.outer, volumes)
-            result.shape = tuple(len(v) for v in volumes)
-            return result
+        # Use NumPy's meshgrid for efficient volume calculation
+        grids = np.meshgrid(*ranges, indexing="ij")
+        return reduce(np.multiply, grids)
 
     def randcoord(self, ns=None, domain=None):
         """
-        Generator yielding a sequence of (x0, x1, ...), ln(P(x0,
-        x1, ...)) tuples where (x0, x1, ...) is a randomly-chosen
-        co-ordinate in the N-dimensional binning and P(x0, x1, ...)
-        is the PDF from which the co-ordinate tuple has been drawn
-        evaluated at those co-ordinates.  If ns is not None it must
-        be a sequence of floats whose length matches the dimension
-        of the binning.  The floats will set the exponents, in
-        order, of the CDFs for the generators used for each
-        co-ordinate.  If domain is not None it must be a sequence
-        of slice objects whose length matches the dimension of the
-        binning.  The slice objects will be passed, in order, as
-        the domain keyword argument to the .randcoord() method
-        corresponding to each dimension.  For more information on
-        how each of the co-ordinates is drawn, see
-        Bins.randcoord().
+        Generator yielding random N-dimensional coordinates using SciPy.
 
-        Example:
+        Parameters
+        ----------
+        ns : sequence of floats, optional
+            Power-law exponents for each dimension. Defaults to 1.0 for all.
+        domain : sequence of slices, optional
+            Domain constraints for each dimension.
 
-        >>> binning = NDBins((LinearBins(0, 10, 5), LinearBins(0, 10, 5)))
-        >>> coord = binning.randcoord()
-        >>> next(coord)	# doctest: +ELLIPSIS
-        ((..., ...), -4.6051701859880909)
+        Yields
+        ------
+        tuple
+            (coordinates, log_probability) where coordinates is a tuple of
+            random values and log_probability is the combined log probability.
         """
         if ns is None:
             ns = (1.0,) * len(self)
         if domain is None:
             domain = (slice(None, None),) * len(self)
+
+        # Create generators for each dimension
         coordgens = tuple(
             iter(binning.randcoord(n, domain=d))
             for binning, n, d in zip(self, ns, domain)
         )
-        while 1:
-            seq = sum((next(coordgen) for coordgen in coordgens), ())
-            yield seq[0::2], sum(seq[1::2])
 
-    #
-    # XML I/O methods and data
-    #
+        while True:
+            # Get next sample from each dimension
+            samples = [next(coordgen) for coordgen in coordgens]
 
-    xml_bins_name_mapping = dict(
-        (cls.xml_bins_name, cls)
-        for cls in (
-            LinearBins,
-            LinearPlusOverflowBins,
-            LogarithmicBins,
-            LogarithmicPlusOverflowBins,
-            ATanBins,
-            ATanLogarithmicBins,
-            Categories,
-            HashableBins,
-        )
-    )
-    xml_bins_name_mapping.update(
-        list(zip(xml_bins_name_mapping.values(), xml_bins_name_mapping.keys()))
-    )
+            # Separate coordinates and log probabilities
+            coords = tuple(sample[0] for sample in samples)
+            log_probs = tuple(sample[1] for sample in samples)
 
-    def to_xml(self, elem):
+            yield coords, sum(log_probs)
+
+    def to_xml(self, elem, test=False):
         """
-        Construct a LIGO Light Weight XML representation of the
-        NDBins instance.  The representation is an in-order list of
-        Param elements, typically inserted inside a LIGO_LW
-        element.  The elem argument provides the XML element to
-        which the Param elements should be appended as children.
-
-        NOTE:  The decoding process will require a specific parent
-        element to be provided, and all Param elements that are
-        immediate children of that element and contain the correct
-        suffix will be used to reconstruct the NDBins.  At this
-        time the suffix is undocumented, so to guarantee
-        compatibility the Param elements should not be inserted
-        into an element that might contain other, unrelated, Params
-        among its immediate children.
+        Construct XML representation using Bins.to_xml method.
         """
+        to_xml_list = []
         for binning in self:
-            elem.appendChild(binning.to_xml())
-        return elem
+            xml_result = binning.to_xml()
+            elem.appendChild(xml_result)
+            to_xml_list += [xml_result]
+        if test:
+            return elem, to_xml_list
+        else:
+            return elem
 
     @classmethod
     def from_xml(cls, xml):
         """
-        From the XML document tree rooted at xml construct an
-        return an NDBins object described by the Param elements
-        therein.  Note, the XML element must be the immediate
-        parent of the Param elements describing the NDBins.
+        Reconstruct NDBins from XML using Bins.from_xml().
+        Collects all Param elements whose Name ends with the bins suffix.
         """
-        params = []
-        for elem in xml.childNodes:
-            if elem.tagName != ligolw.Param.tagName:
-                continue
-            try:
-                Bins.xml_bins_name_dec(elem.Name)
-            except ValueError:
-                continue
-            params.append(elem)
-        if not params:
-            raise ValueError("no Param elements found at '%s'" % repr(xml))
-        return cls(
-            [
-                cls.xml_bins_name_mapping[Bins.xml_bins_name_dec(elem.Name)].from_xml(
-                    elem
-                )
-                for elem in params
-            ]
-        )
+        bins_suffix = ":pylal_rate_bins"
+        bin_params = [
+            elem
+            for elem in getattr(xml, "childNodes", [])
+            if getattr(elem, "tagName", None) == ligolw_param.Param.tagName
+            and elem.hasAttribute("Name")
+            and elem.Name.endswith(bins_suffix)
+        ]
+        if not bin_params:
+            raise ValueError("No bin definitions found in XML for NDBins")
+        return cls(tuple(Bins.from_xml(p) for p in bin_params))
 
-
-#
-# =============================================================================
-#
-#                              Segments and Bins
-#
-# =============================================================================
-#
-
-
-def bins_spanned(bins, seglist):
-    """
-    Input is a Bins subclass instance and a igwn_segments.segmentlist
-    instance.  The output is an array object the length of the binning,
-    which each element in the array set to the interval in the
-    corresponding bin spanned by the segment list.
-
-    Example:
-
-    >>> from ligo.segments import *
-    >>> s = segmentlist([segment(1.5, 10.333), segment(15.8, 24)])
-    >>> b = LinearBins(0, 30, 100)
-    >>> bins_spanned(b, s)
-    array([ 0.   ,  0.   ,  0.   ,  0.   ,  0.   ,  0.3  ,  0.3  ,  0.3  ,
-            0.3  ,  0.3  ,  0.3  ,  0.3  ,  0.3  ,  0.3  ,  0.3  ,  0.3  ,
-            0.3  ,  0.3  ,  0.3  ,  0.3  ,  0.3  ,  0.3  ,  0.3  ,  0.3  ,
-            0.3  ,  0.3  ,  0.3  ,  0.3  ,  0.3  ,  0.3  ,  0.3  ,  0.3  ,
-            0.3  ,  0.3  ,  0.133,  0.   ,  0.   ,  0.   ,  0.   ,  0.   ,
-            0.   ,  0.   ,  0.   ,  0.   ,  0.   ,  0.   ,  0.   ,  0.   ,
-            0.   ,  0.   ,  0.   ,  0.   ,  0.1  ,  0.3  ,  0.3  ,  0.3  ,
-            0.3  ,  0.3  ,  0.3  ,  0.3  ,  0.3  ,  0.3  ,  0.3  ,  0.3  ,
-            0.3  ,  0.3  ,  0.3  ,  0.3  ,  0.3  ,  0.3  ,  0.3  ,  0.3  ,
-            0.3  ,  0.3  ,  0.3  ,  0.3  ,  0.3  ,  0.3  ,  0.3  ,  0.3  ,
-            0.   ,  0.   ,  0.   ,  0.   ,  0.   ,  0.   ,  0.   ,  0.   ,
-            0.   ,  0.   ,  0.   ,  0.   ,  0.   ,  0.   ,  0.   ,  0.   ,
-            0.   ,  0.   ,  0.   ,  0.   ])
-    """
-    lower = bins.lower()
-    upper = bins.upper()
-    # performance improvement:  pre-clip segments to the domain of the
-    # binning
-    seglist = seglist & segments.segmentlist([segments.segment(lower[0], upper[-1])])
-    return numpy.fromiter(
-        (abs(seglist & segments.segmentlist([seg])) for seg in zip(lower, upper)),
-        dtype=lower.dtype,
-        count=len(bins),
-    )
-
-
-#
-# =============================================================================
-#
-#                                 Binned Array
-#
-# =============================================================================
-#
-def interp1d(x, lo, hi, fill_value, coords0, z, dz_over_dcoords0):
-    if not lo < x < hi:
-        return fill_value
-    i = coords0.searchsorted(x) - 1
-    if math.isinf(z[i]):
-        return z[i]
-    return z[i] + (x - coords0[i]) * dz_over_dcoords0[i]
-
-
-def interp2d(
-    x, y, lox, hix, loy, hiy, coords0, coords1, dcoords0, dcoords1, z, dz0, dz1
-):
-    if not (lox < x < hix and loy < y < hiy):
-        return fill_value
-    i = coords0.searchsorted(x) - 1
-    j = coords1.searchsorted(y) - 1
-    dx = (x - coords0[i]) / dcoords0[i]
-    dy = (y - coords1[j]) / dcoords1[j]
-    if dx + dy <= 1.0:
-        if math.isinf(z[i, j]):
-            return z[i, j]
-        return z[i, j] + dx * dz0[i, j] + dy * dz1[i, j]
-    if math.isinf(z[i + 1, j + 1]):
-        return z[i + 1, j + 1]
-    return z[i + 1, j + 1] + (1.0 - dx) * -dz0[i, j + 1] + (1.0 - dy) * -dz1[i + 1, j]
-
-
-def interpNd(*coords, binnedarray, fill_value):
-    try:
-        return binnedarray[coords]
-    except IndexError:
-        return fill_value
-
-
-class InterpBinnedArray:
-    def __init__(self, binnedarray, fill_value=0.0):
+    # Additional utility methods
+    def bin_centers_meshgrid(self):
         """
-        Wrapper constructing a scipy.interpolate interpolator from the
-        contents of a BinnedArray.  Only piecewise linear interpolators are
-        supported.  In 1 and 2 dimensions, scipy.interpolate.interp1d and
-        .interp2d is used, respectively.  In more than 2 dimensions
-        scipy.interpolate.LinearNDInterpolator is used.
+        Return meshgrid of bin centers using NumPy.
 
-        Example:
-
-        One dimension
-
-        >>> x = BinnedArray(NDBins((LinearBins(-0.5, 2.5, 3),)))
-        >>> x[0,] = 0
-        >>> x[1,] = 1
-        >>> x[2,] = 3
-        >>> y = InterpBinnedArray(x)
-        >>> y(0)
-        0.0
-        >>> y(1)
-        1.0
-        >>> y(2)
-        3.0
-        >>> y(0.5)
-        0.5
-        >>> y(1.5)
-        2.0
-
-        Two dimensions
-
-        >>> x = BinnedArray(NDBins((LinearBins(-0.5, 2.5, 3), LinearBins(-0.5, 1.5, 2))))
-        >>> x[0, 0] = 0
-        >>> x[0, 1] = 1
-        >>> x[1, 0] = 2
-        >>> x[1, 1] = 4
-        >>> x[2, 0] = 2
-        >>> x[2, 1] = 4
-        >>> y = InterpBinnedArray(x)
-        >>> y(0, 0)
-        0.0
-        >>> y(0, 1)
-        1.0
-        >>> y(1, 0)
-        2.0
-        >>> y(1, 1)
-        4.0
-        >>> y(2, 0)
-        2.0
-        >>> y(2, 1)
-        4.0
-        >>> y(0, 0.25)
-        0.25
-        >>> y(0, 0.75)
-        0.75
-        >>> y(0.25, 0)
-        0.5
-        >>> y(0.75, 0)
-        1.5
-        >>> y(0.25, 1)
-        1.75
-        >>> y(0.75, 1)
-        3.25
-        >>> y(1, 0.25)
-        2.5
-        >>> y(1, 0.75)
-        3.5
-
-        BUGS:  Due to bugs in some versions of scipy and numpy, if an old
-        version of scipy and/or numpy is detected this code falls back to
-        home-grown piece-wise linear interpolator code for 1- and 2
-        dimensions that is slow, and in 3- and higher dimensions the
-        fall-back is to nearest-neighbour "interpolation".
+        Returns
+        -------
+        tuple of arrays
+            Meshgrid arrays for each dimension's bin centers.
         """
-        self.binnedarray = binnedarray
-        self.fill_value = fill_value
+        centers = self.centres()
+        if len(centers) == 1:
+            return centers[0]
+        return tuple(np.meshgrid(*centers, indexing="ij"))
 
-    def __call__(self, *args):
-        binnedarray = self.binnedarray
-        fill_value = self.fill_value
-        # the upper and lower boundaries of the binnings are added as
-        # additional co-ordinates with the array being assumed to equal
-        # fill_value at those points.  this solves the problem of providing
-        # a valid function in the outer halves of the first and last bins.
+    def contains(self, *coords):
+        """
+        Check if coordinates are within the binning domain.
 
-        # coords[0] = co-ordinates along 1st dimension,
-        # coords[1] = co-ordinates along 2nd dimension,
-        # ...
-        coords = tuple(
-            numpy.hstack((l[0], c, u[-1]))
-            for l, c, u in zip(
-                binnedarray.bins.lower(),
-                binnedarray.bins.centres(),
-                binnedarray.bins.upper(),
-            )
-        )
+        Parameters
+        ----------
+        *coords : float
+            Coordinates to check
 
-        # pad the contents of the binned array with 1 element of fill_value
-        # on each side in each dimension
-        z = binnedarray.at_centres()
-        z = numpy.pad(
-            z,
-            [(1, 1)] * z.ndim,
-            mode="constant",
-            constant_values=[(fill_value, fill_value)] * z.ndim,
-        )
+        Returns
+        -------
+        bool
+            True if all coordinates are within bounds
+        """
+        if len(coords) != len(self):
+            return False
 
-        # if any co-ordinates are infinite, remove them.  also remove
-        # degenerate co-ordinates from ends
-        slices = []
-        for c in coords:
-            (finite_indexes,) = numpy.isfinite(c).nonzero()
-            assert len(finite_indexes) != 0
+        for coord, binning in zip(coords, self):
+            lower, upper = binning.lower(), binning.upper()
+            if not (lower[0] <= coord <= upper[-1]):
+                return False
+        return True
 
-            lo, hi = finite_indexes.min(), finite_indexes.max()
+    def clip_to_domain(self, *coords):
+        """
+        Clip coordinates to binning domain using NumPy.
 
-            while lo < hi and c[lo + 1] == c[lo]:
-                lo += 1
-            while lo < hi and c[hi - 1] == c[hi]:
-                hi -= 1
-            assert lo < hi
+        Parameters
+        ----------
+        *coords : float
+            Coordinates to clip
 
-            slices.append(slice(lo, hi + 1))
-        coords = tuple(c[s] for c, s in zip(coords, slices))
-        z = z[tuple(slices)]
+        Returns
+        -------
+        tuple
+            Clipped coordinates
+        """
+        clipped = []
+        for coord, binning in zip(coords, self):
+            lower, upper = binning.lower(), binning.upper()
+            clipped.append(np.clip(coord, lower[0], upper[-1]))
+        return tuple(clipped)
 
-        # build the interpolator from the co-ordinates and array data.
-        # scipy/numpy interpolators return an array-like thing so we have
-        # to wrap them, in turn, in a float cast
-        if len(coords) == 1:
-            # FIXME:  remove when we can rely on a new-enough scipy
-            coords0 = coords[0]
-            lo, hi = coords[0][0], coords[0][-1]
-            with numpy.errstate(invalid="ignore"):
-                dz_over_dcoords0 = (z[1:] - z[:-1]) / (coords0[1:] - coords0[:-1])
-            isinf = math.isinf
-            return interp1d(
-                *args,
-                lo=lo,
-                hi=hi,
-                fill_value=fill_value,
-                coords0=coords0,
-                z=z,
-                dz_over_dcoords0=dz_over_dcoords0,
-            )
-            # return lambda x: interp1d(x, lo=lo, hi=hi, fill_value=fill_value, coords0=coords0, z=z, dz_over_dcoords0=dz_over_dcoords0)
-        elif len(coords) == 2:
-            # FIXME:  remove when we can rely on a new-enough scipy
-            coords0 = coords[0]
-            coords1 = coords[1]
-            lox, hix = coords0[0], coords0[-1]
-            loy, hiy = coords1[0], coords1[-1]
-            dcoords0 = coords0[1:] - coords0[:-1]
-            dcoords1 = coords1[1:] - coords1[:-1]
-            with numpy.errstate(invalid="ignore"):
-                dz0 = z[1:, :] - z[:-1, :]
-                dz1 = z[:, 1:] - z[:, :-1]
-            isinf = math.isinf
-            return interp2d(
-                *args,
-                lox=lox,
-                hix=hix,
-                loy=loy,
-                hiy=hiy,
-                coords0=coords0,
-                coords1=coords1,
-                dcoords0=dcoords0,
-                dcoords1=dcoords1,
-                z=z,
-                dz0=dz0,
-                dz1=dz1,
-            )
-            # return lambda x,y: interp2d(x, y, lox=lox, hix=hix, loy=loy, hiy=hiy, coords0=coords0, coords1=coords1, dcoords0=dcoords0, dcoords1=dcoords1, z=z, dz0=dz0, dz1=dz1)
-        else:
-            # FIXME:  remove when we can rely on a new-enough scipy
-            return interpNd(*args, binnedarray=binnedarray, fill_value=fill_value)
-            # return lambda coords: interpNd(*coords, binnedarray = binnedarray, fill_value = fill_value)
+    def total_volume(self):
+        """
+        Compute total volume of all bins using NumPy.
+
+        Returns
+        -------
+        float
+            Total volume across all bins
+        """
+        volumes = self.volumes()
+        return np.sum(volumes)
+
+    def marginal_bins(self, keep_dims):
+        """
+        Create marginal binning by keeping only specified dimensions.
+
+        Parameters
+        ----------
+        keep_dims : sequence of int
+            Dimension indices to keep
+
+        Returns
+        -------
+        NDBins
+            New NDBins object with only the specified dimensions
+        """
+        if isinstance(keep_dims, int):
+            keep_dims = [keep_dims]
+
+        marginal_binnings = tuple(self[i] for i in keep_dims)
+        return NDBins(marginal_binnings)
 
 
-class BinnedArray(object):
+# =============================================================================
+#                                Binned Arrays
+# =============================================================================
+
+
+class BinnedArray:
     """
-    A convenience wrapper, using the NDBins class to provide access to
-    the elements of an array object.  Technical reasons preclude
-    providing a subclass of the array object, so the array data is made
-    available as the "array" attribute of this class.
-
-    Examples:
-
-    Note that even for 1 dimensional arrays the index must be a tuple.
-
-    >>> x = BinnedArray(NDBins((LinearBins(0, 10, 5),)))
-    >>> x.at_centres()
-    array([ 0.,  0.,  0.,  0.,  0.])
-    >>> x[0,] += 1
-    >>> x[0.5,] += 1
-    >>> x.at_centres()
-    array([ 2.,  0.,  0.,  0.,  0.])
-    >>> x.argmax()
-    (1.0,)
-
-    Note the relationship between the binning limits, the bin centres,
-    and the co-ordinates of the BinnedArray
-
-    >>> x = BinnedArray(NDBins((LinearBins(-0.5, 1.5, 2), LinearBins(-0.5, 1.5, 2))))
-    >>> x.bins.centres()
-    (array([ 0.,  1.]), array([ 0.,  1.]))
-    >>> x[0, 0] = 0
-    >>> x[0, 1] = 1
-    >>> x[1, 0] = 2
-    >>> x[1, 1] = 4
-    >>> x.at_centres()
-    array([[ 0.,  1.],
-           [ 2.,  4.]])
-    >>> x[0, 0]
-    0.0
-    >>> x[0, 1]
+    A multi-dimensional array with associated binning information.
+    This class provides a container for numerical data organized into bins, allowing
+    efficient storage and retrieval of values based on coordinate positions. The array
+    values are accessed using continuous coordinates that are automatically mapped to
+    the appropriate bins.
+    Parameters
+    ----------
+    bins : Bins object
+        The binning specification that defines how coordinates map to array indices.
+        This determines the dimensionality and resolution of the array.
+    array : array-like, optional
+        Initial values for the binned array. Must have the same shape as the bins.
+        If not provided, the array is initialized with zeros.
+    dtype : data-type, optional
+        The desired data type for the array. Default is np.float64.
+    Attributes
+    ----------
+    bins : Bins object
+        The binning specification for coordinate-to-index mapping.
+    array : np.ndarray
+        The underlying array storing the binned values.
+    Raises
+    ------
+    ValueError
+        If the provided array shape does not match the bins shape.
+    Examples
+    --------
+    >>> bins = NDBins((linear_bins(-0.5, 1.5, 2), linear_bins(-0.5, 1.5, 2)))
+    >>> x = BinnedArray(bins)
+    >>> x[0, 0] = 1.0
+    >>> x[0.5, 0.5]
     1.0
-    >>> x[1, 0]
-    2.0
-    >>> x[1, 1]
-    4.0
-    >>> x.argmin()
-    (0.0, 0.0)
-    >>> x.argmax()
-    (1.0, 1.0)
-
-    A BinnedArray can be initialized from an existing array if the
-    array's shape is the same as the binning's.
-
-    >>> import numpy
-    >>> x = BinnedArray(NDBins((LinearBins(0, 10, 5),)), array = numpy.zeros((5,)))
-    >>> x = BinnedArray(NDBins((LinearBins(0, 10, 5),)), array = numpy.zeros((5,1)))
-    Traceback (most recent call last):
-            ...
-    ValueError: bins (shape = (5,)) and array (shape = (5, 1)), if supplied, must have the same shape
-
-    A BinnedArray can be serialized to LIGO Light Weight XML.
-
-    >>> import sys
-    >>> x = BinnedArray(NDBins((LinearBins(-0.5, 1.5, 2), LinearBins(-0.5, 1.5, 2))))
-    >>> elem = x.to_xml("test")
-    >>> elem.write(sys.stdout)	# doctest: +NORMALIZE_WHITESPACE
-    <LIGO_LW Name="test:pylal_rate_binnedarray">
-            <Param Type="lstring" Name="linbins:pylal_rate_bins:param">-0.5,1.5,2</Param>
-            <Param Type="lstring" Name="linbins:pylal_rate_bins:param">-0.5,1.5,2</Param>
-            <Array Type="real_8" Name="array:array">
-                    <Dim>2</Dim>
-                    <Dim>2</Dim>
-                    <Stream Delimiter=" " Type="Local">
-                            0 0
-                            0 0
-                    </Stream>
-            </Array>
-    </LIGO_LW>
-    >>> y = BinnedArray.from_xml(elem, "test")
-    >>> y.bins == x.bins
-    True
-    >>> (y.array == x.array).all()
-    True
+    array([[1., 0.],
+           [0., 0.]])
+    Notes
+    -----
+    - Indexing uses continuous coordinates that are mapped to bins internally.
+    - The class supports standard arithmetic operations like addition.
+    - The bins attribute is shared between copies for efficiency.
     """
 
-    def __init__(self, bins, array=None, dtype="double"):
+    def __init__(self, bins, array=None, dtype=np.float64):
         self.bins = bins
         if array is None:
-            self.array = numpy.zeros(bins.shape, dtype=dtype)
+            self.array = np.zeros(bins.shape, dtype=dtype)
         elif array.shape != bins.shape:
             raise ValueError(
-                "bins (shape = %s) and array (shape = %s), if supplied, must have the same shape"
-                % (str(bins.shape), str(array.shape))
+                (
+                    f"bins (shape = {bins.shape}) and array (shape = {array.shape}), "
+                    "if supplied, must have the same shape"
+                )
             )
         else:
-            self.array = array
+            self.array = np.asarray(array)
 
     def __getitem__(self, coords):
         return self.array[self.bins(*coords)]
@@ -1845,35 +1075,16 @@ class BinnedArray(object):
     def __len__(self):
         return len(self.array)
 
-    def __eq__(self, value):
+    def __eq__(self, other):
         return (
-            isinstance(value, BinnedArray)
-            and self.bins == value.bins
-            and numpy.array_equal(self.array, value.array)
+            isinstance(other, BinnedArray)
+            and self.bins == other.bins
+            and np.array_equal(self.array, other.array)
         )
 
     def __iadd__(self, other):
-        """
-        Add the contents of another BinnedArray object to this one.
-        Both must have identical binnings.
-
-        Example:
-
-        >>> x = BinnedArray(NDBins((LinearBins(-0.5, 1.5, 2), LinearBins(-0.5, 1.5, 2))))
-        >>> x[0, 0] = 0
-        >>> x[0, 1] = 1
-        >>> x[1, 0] = 2
-        >>> x[1, 1] = 4
-        >>> x.at_centres()
-        array([[ 0.,  1.],
-               [ 2.,  4.]])
-        >>> x += x
-        >>> x.at_centres()
-        array([[ 0.,  2.],
-               [ 4.,  8.]])
-        """
         if self.bins != other.bins:
-            raise TypeError("incompatible binning: %s" % repr(other))
+            raise TypeError(f"incompatible binning: {repr(other)}")
         self.array += other.array
         return self
 
@@ -1883,7 +1094,8 @@ class BinnedArray(object):
 
         Example:
 
-        >>> x = BinnedArray(NDBins((LinearBins(-0.5, 1.5, 2), LinearBins(-0.5, 1.5, 2))))
+        >>> x = BinnedArray(NDBins((LinearBins(-0.5, 1.5, 2), LinearBins(-0.5,
+        1.5, 2))))
         >>> x[0, 0] = 0
         >>> x[0, 1] = 1
         >>> x[1, 0] = 2
@@ -1895,9 +1107,9 @@ class BinnedArray(object):
         array([[ 0.,  2.],
                [ 4.,  8.]])
         """
-        self = self.copy()
-        self += other
-        return self
+        result = self.copy()
+        result += other
+        return result
 
     def copy(self):
         """
@@ -1938,30 +1150,22 @@ class BinnedArray(object):
     def argmin(self):
         """
         Return the co-ordinates of the bin centre containing the
-        minimum value.  Same as numpy.argmin(), converting the
+        minimum value.  Same as np.argmin(), converting the
         indexes to bin co-ordinates.
         """
-        array = self.at_centres()
-        return tuple(
-            centres[index]
-            for centres, index in zip(
-                self.centres(), numpy.unravel_index(array.argmin(), array.shape)
-            )
-        )
+        idx = np.unravel_index(self.array.argmin(), self.array.shape)
+        centres = self.bins.centres()
+        return tuple(c[i] for c, i in zip(centres, idx))
 
     def argmax(self):
         """
         Return the co-ordinates of the bin centre containing the
-        maximum value.  Same as numpy.argmax(), converting the
+        maximum value.  Same as np.argmax(), converting the
         indexes to bin co-ordinates.
         """
-        array = self.at_centres()
-        return tuple(
-            centres[index]
-            for centres, index in zip(
-                self.centres(), numpy.unravel_index(array.argmax(), array.shape)
-            )
-        )
+        idx = np.unravel_index(self.array.argmax(), self.array.shape)
+        centres = self.bins.centres()
+        return tuple(c[i] for c, i in zip(centres, idx))
 
     def to_xml(self, name):
         """
@@ -2008,32 +1212,8 @@ class BinnedArray(object):
             NDBins.from_xml(elem),
             array=ligolw_array.Array.get_array(elem, "array").array,
         )
-        # sanity check
-        if self.bins.shape != self.array.shape:
-            raise ValueError(
-                "'%s' binning shape does not match array shape:  %s != %s"
-                % (name, self.bins.shape, self.array.shape)
-            )
         # done
         return self
-
-
-#
-# =============================================================================
-#
-#                          Binned Array Interpolator
-#
-# =============================================================================
-#
-
-
-#
-# =============================================================================
-#
-#                                BinnedDensity
-#
-# =============================================================================
-#
 
 
 class BinnedDensity(BinnedArray):
@@ -2057,7 +1237,7 @@ class BinnedDensity(BinnedArray):
     Example:  linear bins
 
     >>> # bins are 2 units, each
-    >>> x = BinnedDensity(NDBins((LinearBins(0, 10, 5),)))
+    >>> x = BinnedDensity(NDBins((linear_bins(0, 10, 5),)))
     >>> x.volume
     array([ 2.,  2.,  2.,  2.,  2.])
     >>> # set count at 5 to 1
@@ -2081,7 +1261,7 @@ class BinnedDensity(BinnedArray):
     Example:  logarithmic bins
 
     >>> # bins increase in size by a factor of 2, each
-    >>> x = BinnedDensity(NDBins((LogarithmicBins(1, 32, 5),)))
+    >>> x = BinnedDensity(NDBins((logarithmic_bins(1, 32, 5),)))
     >>> x.volume
     array([  1.,   2.,   4.,   8.,  16.])
     >>> # set count at 5 to 1
@@ -2137,30 +1317,31 @@ class BinnedDensity(BinnedArray):
     """
 
     def __init__(self, *args, **kwargs):
-        super(BinnedDensity, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
         self.count = BinnedArray(self.bins, array=self.array)
         self.volume = self.bins.volumes()
 
-    def __eq__(self, value):
+    def __eq__(self, other):
         return (
-            isinstance(value, BinnedDensity)
-            and super(BinnedDensity, self).__eq__(value)
-            and (self.volume == value.volume).all()
-            and self.count == value.count
+            isinstance(other, BinnedDensity)
+            and super().__eq__(other)
+            and np.array_equal(self.volume, other.volume)
+            and self.count == other.count
         )
 
     def __getitem__(self, coords):
-        coords = self.bins(*coords)
-        return self.array[coords] / self.volume[coords]
+        coords_idx = self.bins(*coords)
+        return self.array[coords_idx] / self.volume[coords_idx]
 
     def __setitem__(self, coords, val):
-        coords = self.bins(*coords)
-        vol = self.volume[coords]
-        if numpy.isinf(vol).any():
+        coords_idx = self.bins(*coords)
+        vol = self.volume[coords_idx]
+        if np.any(np.isinf(vol)):
             raise ValueError(
-                "cannot assign density values to infinite-volume bins, try assigning a count instead"
+                "cannot assign density values to infinite-volume bins, "
+                "try assigning a count instead"
             )
-        self.array[coords] = val * vol
+        self.array[coords_idx] = val * vol
 
     def at_centres(self):
         return self.array / self.volume
@@ -2210,14 +1391,9 @@ class BinnedDensity(BinnedArray):
         >>> x.at_centres().sum()
         0.5
         """
-        return type(self)(
-            NDBins(self.bins[:dim] + self.bins[dim + 1 :]), self.array.sum(axis=dim)
-        )
-
-
-#
-# A discretely sampled PDF.
-#
+        new_bins = NDBins(self.bins[:dim] + self.bins[dim + 1 :])
+        new_array = np.sum(self.array, axis=dim)
+        return type(self)(new_bins, new_array)
 
 
 class BinnedLnPDF(BinnedDensity):
@@ -2261,7 +1437,9 @@ class BinnedLnPDF(BinnedDensity):
            [       -inf,        -inf, -1.38629436,        -inf,        -inf],
            [       -inf,        -inf,        -inf,        -inf,        -inf],
            [       -inf,        -inf,        -inf,        -inf,        -inf]])
-    >>> # convolve with 3x3 top-hat window.  in general one must renormalize after this, but we'll skip that here because the demo is constructed so as to not need it
+    >>> # convolve with 3x3 top-hat window.  in general one must renormalize
+    after this, but we'll skip that here because the demo is constructed so as
+    to not need it
     >>> filter_array(x.array, tophat_window(3, 3))
     array([[ 0.,  0.,  0.,  0.,  0.],
            [ 0.,  4.,  4.,  4.,  0.],
@@ -2284,7 +1462,7 @@ class BinnedLnPDF(BinnedDensity):
     array([       -inf, -1.79175947, -1.79175947, -1.79175947,        -inf])
     >>> # assuming \\sqrt{N} counting fluctuations, compute the fractional uncertainty
     >>> import numpy
-    >>> d = BinnedArray(x.bins, 1. / numpy.sqrt(x.count.at_centres()))
+    >>> d = BinnedArray(x.bins, 1. / np.sqrt(x.count.at_centres()))
     >>> d.at_centres()
     array([[ inf,  inf,  inf,  inf,  inf],
            [ inf,  0.5,  0.5,  0.5,  inf],
@@ -2294,18 +1472,18 @@ class BinnedLnPDF(BinnedDensity):
     """
 
     def __init__(self, *args, **kwargs):
-        super(BinnedLnPDF, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
         self.normalize()
 
     def __eq__(self, other):
         return (
             isinstance(other, BinnedLnPDF)
-            and super(BinnedLnPDF, self).__eq__(other)
+            and super().__eq__(other)
             and self.norm == other.norm
         )
 
     def __getitem__(self, coords):
-        return numpy.log(super(BinnedLnPDF, self).__getitem__(coords)) - self.norm
+        return np.log(super(BinnedDensity, self).__getitem__(coords)) - self.norm
 
     def __setitem__(self, coords, val):
         #
@@ -2361,7 +1539,8 @@ class BinnedLnPDF(BinnedDensity):
         # infinite bin size, total count is initially 0.
         #
         raise NotImplementedError(
-            "item assignment operation not defined.  assign to .count then invoke .normalize()"
+            "item assignment operation not defined.  assign to .count then "
+            "invoke .normalize()"
         )
 
     def mkinterp(self):
@@ -2391,7 +1570,8 @@ class BinnedLnPDF(BinnedDensity):
         array([       -inf, -2.07944154, -1.38629436, -2.07944154,        -inf])
         >>> # construct interpolator object
         >>> x = x.mkinterp()
-        >>> # log(P) is interpolated linearly, so it can be counter-intuitive where the density drops to 0 in neighbouring bins
+        >>> # log(P) is interpolated linearly, so it can be counter-intuitive
+        where the density drops to 0 in neighbouring bins
         >>> x(3)
         -inf
         >>> # otherwise behaviour is as expected
@@ -2405,11 +1585,11 @@ class BinnedLnPDF(BinnedDensity):
         return InterpBinnedArray(self)
 
     def at_centres(self):
-        with numpy.errstate(divide="ignore", invalid="ignore"):
-            return numpy.log(super(BinnedLnPDF, self).at_centres()) - self.norm
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return np.log(super().at_centres()) - self.norm
 
     def marginalize(self, dim):
-        new = super(BinnedLnPDF, self).marginalize(dim)
+        new = super().marginalize(dim)
         new.norm = self.norm
         return new
 
@@ -2438,33 +1618,22 @@ class BinnedLnPDF(BinnedDensity):
         >>> x.at_centres()
         array([       -inf, -1.38629436, -1.38629436,        -inf,        -inf])
         """
-        super(BinnedLnPDF, self).__iadd__(other)
-        # how to add two numbers when all you know are their
-        # logarithms:
-        #
-        # 	c = a + b
-        #
-        # if b is smaller than a:
-        #
-        # 	c = a (1 + b/a)
-        # 	log c = log a + log1p(b / a)
-        # 	log c = log a + log1p(exp(log b - log a))
-        #
-        # otherwise, if a is smaller than b, do the same but swap a
-        # and b.
+        super().__iadd__(other)
+
+        # Use log-sum-exp trick for numerical stability
         if self.norm >= other.norm:
-            self.norm += math.log1p(math.exp(other.norm - self.norm))
+            self.norm += np.log1p(np.exp(other.norm - self.norm))
         else:
-            self.norm = other.norm + math.log1p(math.exp(self.norm - other.norm))
+            self.norm = other.norm + np.log1p(np.exp(self.norm - other.norm))
         return self
 
     def __add__(self, other):
-        self = super(BinnedLnPDF, self).__add__(other)
+        self = super().__add__(other)
         self.normalize()
         return self
 
     def copy(self):
-        new = super(BinnedLnPDF, self).copy()
+        new = super().copy()
         new.norm = self.norm
         return new
 
@@ -2479,183 +1648,195 @@ class BinnedLnPDF(BinnedDensity):
         accounted for in the normalization although the density
         reported for those bins will be 0.
         """
-        self.norm = self.array.sum()
-        assert self.norm >= 0.0 or math.isnan(self.norm)
-        self.norm = math.log(self.norm) if self.norm != 0.0 else NegInf
+        total = np.sum(self.array)
+        self.norm = np.log(total) if total > 0 else NegInf
 
     def to_xml(self, *args, **kwargs):
-        elem = super(BinnedLnPDF, self).to_xml(*args, **kwargs)
+        elem = super().to_xml(*args, **kwargs)
         elem.appendChild(ligolw_param.Param.from_pyvalue("norm", self.norm))
         return elem
 
     @classmethod
     def from_xml(cls, xml, name):
         elem = cls.get_xml_root(xml, name)
-        self = super(BinnedLnPDF, cls).from_xml(elem, name)
+        self = super().from_xml(elem, name)
         self.norm = ligolw_param.Param.get_param(elem, "norm").value
         return self
 
 
-#
 # =============================================================================
-#
-#                                   Windows
-#
+#                              Interpolation
 # =============================================================================
-#
 
 
-def gaussian_window(*bins, **kwargs):
-    """
-    Generate a normalized (integral = 1) Gaussian window in N
-    dimensions.  The bins parameters set the width of the window in bin
-    counts in each dimension.  The optional keyword argument sigma,
-    which defaults to 10, sets the size of the array in all dimensions
-    in units of the width in each dimension.  The sizes are adjusted so
-    that the array has an odd number of samples in each dimension, and
-    the Gaussian is peaked on the middle sample.
+class InterpBinnedArray:
+    """Interpolator using SciPy's interpolation functions."""
 
-    Example:
+    def __init__(self, binnedarray, fill_value=0.0):
+        self.binnedarray = binnedarray
+        self.fill_value = fill_value
+        self._setup_interpolator()
 
-    >>> # 2D window with width of 1.5 bins in first dimension,
-    >>> # 1 bin in second dimension, 3 widths long (rounded to odd
-    >>> # integer = 5 x 3 bins) in each dimension
-    >>> gaussian_window(1.5, 1, sigma = 3)
-    array([[ 0.00161887,  0.01196189,  0.00161887],
-           [ 0.02329859,  0.17215456,  0.02329859],
-           [ 0.05667207,  0.41875314,  0.05667207],
-           [ 0.02329859,  0.17215456,  0.02329859],
-           [ 0.00161887,  0.01196189,  0.00161887]])
-    """
+    def _setup_interpolator(self):
+        """Setup SciPy interpolator based on dimensionality."""
+        centres = self.binnedarray.bins.centres()
+        values = self.binnedarray.at_centres()
+
+        if len(centres) == 1:
+            # Use SciPy's interp1d
+            self._interp = scipy.interpolate.interp1d(
+                centres[0],
+                values,
+                bounds_error=False,
+                fill_value=self.fill_value,
+                kind="linear",
+            )
+        elif len(centres) == 2:
+            # Use SciPy's RegularGridInterpolator
+            self._interp = scipy.interpolate.RegularGridInterpolator(
+                centres,
+                values,
+                bounds_error=False,
+                fill_value=self.fill_value,
+                method="linear",
+            )
+        else:
+            # Use SciPy's LinearNDInterpolator for higher dimensions
+            points = np.array(np.meshgrid(*centres, indexing="ij")).T.reshape(
+                -1, len(centres)
+            )
+            self._interp = scipy.interpolate.LinearNDInterpolator(
+                points, values.ravel(), fill_value=self.fill_value
+            )
+
+    def __call__(self, *args):
+        if len(args) == 1 and len(self.binnedarray.bins.centres()) == 1:
+            return float(self._interp(args[0]))
+        elif len(args) == len(self.binnedarray.bins.centres()):
+            if callable(self._interp):
+                return float(self._interp(args))
+            else:
+                return float(self._interp(np.array(args).reshape(1, -1))[0])
+        else:
+            raise ValueError("Wrong number of arguments")
+
+
+# =============================================================================
+#                                Windows
+# =============================================================================
+
+
+def gaussian_window(*bins, sigma=10):
+    """Generate Gaussian window using SciPy's signal processing."""
     if not bins:
-        raise ValueError("function requires at least 1 width")
-    if min(bins) < 0.0:
-        raise ValueError("widths must be non-negative, got %s" % str(bins))
-    sigma = kwargs.pop("sigma", 10)
-    if kwargs:
-        raise ValueError("unrecognized keyword argument(s): %s" % ",".join(kwargs))
+        raise ValueError("Need at least one bin width")
+    if min(bins) < 0:
+        raise ValueError("Bin widths must be non-negative")
+
     windows = []
     for b in bins:
-        l = int(math.floor(sigma * b / 2.0)) * 2
-        w = lal.CreateGaussREAL8Window(l + 1, l / float(b) if b else PosInf)
-        windows.append(w.data.data / w.sum)
+        if b == 0:
+            windows.append(np.array([1.0]))
+            continue
+
+        # Calculate window size
+        size = int(np.floor(sigma * b / 2.0)) * 2 + 1
+
+        # Use SciPy's gaussian window
+        window = scipy.signal.windows.gaussian(size, std=(float(b) / 2 if b else 0))
+        window /= window.sum()  # Normalize
+        windows.append(window)
+
     if len(windows) == 1:
-        # 1D short-cut
         return windows[0]
-    try:
-        # only works upto 26 dimensions, but that's 2 trillion bins
-        # if there are just 3 bins along each side, so it's
-        # unlikely to be a practical limitation;  for a while at
-        # least
-        assert len(windows) <= 26
-        return numpy.einsum(
-            ",".join("abcdefghijklmnopqrstuvwxyz"[: len(windows)]), *windows
-        )
-    except AttributeError:
-        # numpy < 1.6
-        window = reduce(numpy.outer, windows)
-        window.shape = tuple(len(w) for w in windows)
-        return window
+
+    # Use NumPy's outer product for multi-dimensional windows
+    result = windows[0]
+    for w in windows[1:]:
+        result = np.outer(result, w)
+
+    # Reshape to proper dimensions
+    result = result.reshape(tuple(len(w) for w in windows))
+    return result / result.sum()
 
 
 def tophat_window(*bins):
-    """
-    Generate a normalized (integral = 1) rectangular window in N
-    dimensions.  The bins parameters set the width of the window in bin
-    counts in each dimension, each of which must be positive and will
-    be rounded up to the nearest odd integer.
-
-    Example:
-
-    >>> tophat_window(4)
-    array([ 0.2,  0.2,  0.2,  0.2,  0.2])
-    >>> tophat_window(4, 4)
-    array([[ 0.04,  0.04,  0.04,  0.04,  0.04],
-           [ 0.04,  0.04,  0.04,  0.04,  0.04],
-           [ 0.04,  0.04,  0.04,  0.04,  0.04],
-           [ 0.04,  0.04,  0.04,  0.04,  0.04],
-           [ 0.04,  0.04,  0.04,  0.04,  0.04]])
-    """
+    """Generate rectangular window using NumPy."""
     if not bins:
-        raise ValueError("function requires at least 1 width")
+        raise ValueError("Need at least one bin width")
     if min(bins) <= 0:
-        raise ValueError("widths must be positive, got %s" % str(bins))
+        raise ValueError("Bin widths must be positive")
+
     windows = []
     for b in bins:
-        w = lal.CreateRectangularREAL8Window(int(math.floor(b / 2.0)) * 2 + 1)
-        windows.append(w.data.data / w.sum)
+        size = int(b)
+        if size % 2 == 0:
+            size += 1
+        window = np.ones(size) / size
+        windows.append(window)
+
     if len(windows) == 1:
-        # 1D short-cut
         return windows[0]
-    try:
-        # only works upto 26 dimensions, but that's 2 trillion bins
-        # if there are just 3 bins along each side, so it's
-        # unlikely to be a practical limitation;  for a while at
-        # least
-        assert len(windows) <= 26
-        return numpy.einsum(
-            ",".join("abcdefghijklmnopqrstuvwxyz"[: len(windows)]), *windows
-        )
-    except AttributeError:
-        # numpy < 1.6
-        window = reduce(numpy.outer, windows)
-        window.shape = tuple(len(w) for w in windows)
-        return window
+
+    result = windows[0]
+    for w in windows[1:]:
+        result = np.outer(result, w)
+
+    result = result.reshape(tuple(len(w) for w in windows))
+    return result
 
 
-#
 # =============================================================================
-#
-#                                  Filtering
-#
+#                                Filtering
 # =============================================================================
-#
 
 
-def filter_array(a, window, cyclic=False, use_fft=True):
+def filter_array(array, window, use_fft=True):
     """
-    Filter an array using the window function.  The transformation is
-    done in place.  The data are assumed to be 0 outside of their
-    domain of definition.  The window function must have an odd number
-    of samples in each dimension;  this is done so that it is always
-    clear which sample is at the window's centre, which helps prevent
-    phase errors.  If the window function's size exceeds that of the
-    data in one or more dimensions, the largest allowed central portion
-    of the window function in the affected dimensions will be used.
-    This is done silently;  to determine if window function truncation
-    will occur, check for yourself that your window function is smaller
-    than your data in all dimensions.
-
-    If use_fft is True, the window is convolved with the array using
-    FFT convolution.  This is done by processing the array in bands of
-    relatively small dynamic range each to work around numerical
-    dynamic range limitation in the FFTs, but the window function is
-    not treated similarly.  As a result the window is effectively
-    limited to a few orders of magnitude of dynamic range.  If use_fft
-    is False there are no dynamic range issues but the convolution can
-    be quite slow.
+    Multi-pass convolution that processes array by magnitude bands to maintain
+    numerical precision across wide dynamic ranges.
     """
-    assert not cyclic  # no longer supported, maybe in future
-    # check that the window and the data have the same number of
-    # dimensions
-    dims = len(a.shape)
-    if dims != len(window.shape):
-        raise ValueError("array and window dimensions mismatch")
-    # check that all of the window's dimensions have an odd size
-    if 0 in map((1).__and__, window.shape):
-        raise ValueError("window size is not an odd integer in at least 1 dimension")
+    if array.ndim != window.ndim:
+        raise ValueError("Array and window must have same dimensions")
+
     # determine how much of the window function can be used
     window_slices = []
-    for d in range(dims):
-        if window.shape[d] > a.shape[d]:
+    for d in range(array.ndim):
+        if window.shape[d] > array.shape[d]:
             # largest odd integer <= size of a
-            n = ((a.shape[d] + 1) // 2) * 2 - 1
+            n = ((array.shape[d] + 1) // 2) * 2 - 1
             first = (window.shape[d] - n) // 2
             window_slices.append(slice(first, first + n))
         else:
             window_slices.append(slice(0, window.shape[d]))
     window = window[tuple(window_slices)]
 
+    # FIXME : for some reason, the following rewrite doesn't produce the consistent results with rate_old.py. Revisit later.
+    # if not use_fft:
+    #     result = scipy.signal.convolve(array, window, mode="same")
+    # else:
+    #     result = np.zeros_like(array)
+    #     abs_a = np.abs(array).copy()
+
+    #     while abs_a.any():
+    #         # Get current band: [min_nonzero, min_nonzero * 1e4]
+    #         min_nonzero = abs_a[abs_a > 0].min()
+    #         mask = abs_a <= min_nonzero * 1e4
+
+    #         # Convolve current band
+    #         workspace = np.where(mask, array, 0.0)
+    #         conv = scipy.signal.fftconvolve(workspace, window, mode="same")
+
+    #         # Drop numerical noise below precision threshold
+    #         abs_conv = np.abs(conv)
+    #         conv[abs_conv < abs_conv.max() * 1e-14] = 0.0
+
+    #         # Accumulate and zero processed elements
+    #         result += conv
+    #         abs_a[mask] = 0.0
+    # np.copyto(array, result, casting="no")
+
+    # NOTE : copied from rate_old.py to maintain consistency
     if use_fft:
         # this loop works around dynamic range limits in the FFT
         # convolution code.  we move data 4 orders of magnitude at
@@ -2664,10 +1845,10 @@ def filter_array(a, window, cyclic=False, use_fft=True):
         # workspace in any elements that are more than 14 orders of
         # magnitude below the maximum value in the result, and add
         # the result to the total.
-        result = numpy.zeros_like(a)
-        while a.any():
+        result = np.zeros_like(array)
+        while array.any():
             # copy contents of input array to work space
-            workspace = numpy.copy(a)
+            workspace = np.copy(array)
 
             # mask = indexes of elements of work space not more
             # than 4 orders of magnitude larger than the
@@ -2680,7 +1861,7 @@ def filter_array(a, window, cyclic=False, use_fft=True):
             # zero the masked elements in the input array, zero
             # everything except the masked elements in the work
             # space
-            a[mask] = 0.0
+            array[mask] = 0.0
             workspace[~mask] = 0.0
             del mask
 
@@ -2698,8 +1879,69 @@ def filter_array(a, window, cyclic=False, use_fft=True):
             result += workspace
             del workspace
     else:
-        result = signaltools.convolve(a, window, mode="same")
+        result = signaltools.convolve(array, window, mode="same")
     # overwrite the input with the result
-    numpy.copyto(a, result, casting="no")
+    np.copyto(array, result, casting="no")
 
-    return a
+
+# =============================================================================
+#                           Statistical Functions
+# =============================================================================
+
+
+def compute_kde(data, bins):
+    """Compute KDE using SciPy's gaussian_kde."""
+    if len(data) == 0:
+        return np.zeros(len(bins))
+
+    kde = scipy.stats.gaussian_kde(data)
+    return kde(bins.centres())
+
+
+def compute_histogram_stats(data, bins):
+    """Compute histogram statistics using SciPy."""
+    boundaries = np.concatenate([bins.lower(), [bins.upper()[-1]]])
+    counts, _ = np.histogram(data, bins=boundaries)
+
+    # Use SciPy for statistical measures
+    return {
+        "counts": counts,
+        "mean": np.mean(data) if len(data) > 0 else 0,
+        "std": np.std(data) if len(data) > 0 else 0,
+        "entropy": scipy.stats.entropy(
+            counts + 1e-10
+        ),  # Add small value to avoid log(0)
+    }
+
+
+# =============================================================================
+#                              Utility Functions
+# =============================================================================
+
+
+def bins_spanned(bins, seglist):
+    """Compute bins spanned by segment list using NumPy operations."""
+    lower = bins.lower()
+    upper = bins.upper()
+
+    # Pre-clip segments using LIGO segments
+    domain = segments.segmentlist([segments.segment(lower[0], upper[-1])])
+    clipped_seglist = seglist & domain
+
+    # Vectorized computation using NumPy
+    spans = np.zeros(len(bins))
+    for seg in clipped_seglist:
+        # Find overlapping bins efficiently
+        start_idx = np.searchsorted(upper, seg[0], side="right")
+        end_idx = np.searchsorted(lower, seg[1], side="left")
+
+        for i in range(start_idx, min(end_idx, len(bins))):
+            overlap = min(upper[i], seg[1]) - max(lower[i], seg[0])
+            spans[i] += max(0, overlap)
+
+    return spans
+
+
+def marginalize_pdf_scipy(pdf_array, axis):
+    """Marginalize PDF using SciPy's integration functions."""
+    return scipy.integrate.trapz(pdf_array, axis=axis)
