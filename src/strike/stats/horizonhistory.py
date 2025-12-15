@@ -297,7 +297,7 @@ class NearestLeafTree(object):
         """
         Given the function f(x) = self[x], compute
 
-        \int_{lo}^{hi} w(f(x)) dx # noqa: W605
+        \\int_{lo}^{hi} w(f(x)) dx # noqa: W605
 
         The arguments are the lo and hi bounds and the functional
         w(f).  The default functional is w(f) = f.
@@ -363,9 +363,9 @@ class NearestLeafTree(object):
         """
         Given the function f(x) = self[x], compute
 
-        \int_{lo}^{hi} w(f(x)) f(x) dx # noqa: W605
+        \\int_{lo}^{hi} w(f(x)) f(x) dx # noqa: W605
         ------------------------------
-           \int_{lo}^{hi} w(f(x)) dx # noqa: W605
+           \\int_{lo}^{hi} w(f(x)) dx # noqa: W605
 
         where w(y) is a weighting function.  The default weight
         function is w(y) = 1.
@@ -505,7 +505,7 @@ class HorizonHistories(dict):
         """
         Given the function f(x) = self.getdict(x), compute
 
-        \int_{lo}^{hi} w(f(x)) dx # noqa: W605
+        \\int_{lo}^{hi} w(f(x)) dx # noqa: W605
 
         The arguments are the lo and hi bounds and the functional
         w(f).  The default functional is w(f) = max(f.values()).

@@ -171,7 +171,7 @@ def plot_snr_chi_pdf(
     fig.colorbar(mesh, ax=axes)
     axes.set_xlabel(r"$\mathrm{SNR}$")
     if combochisq:
-        label = "_{\mathrm{combo}}"  # noqa : W 605
+        label = r"_{\mathrm{combo}}"  # noqa : W 605
     else:
         label = ""
     axes.set_ylabel(r"$\xi%s^{2} / \mathrm{SNR}^{2}$" % label)

@@ -3328,7 +3328,7 @@ class TestPOfSNRChisq:
 
         # Explicitly ensure use_bankchisq doesn't exist
         if hasattr(mock_denominator, "use_bankchisq"):
-            delattr(mock_denominator, "use_bankchisq")
+            del mock_denominator.use_bankchisq
 
         with mock.patch.object(PFactor, "from_gstlal") as mock_super:
             mock_super.return_value = P_of_SNR_chisq_given_dt_dphi_tref_Template(

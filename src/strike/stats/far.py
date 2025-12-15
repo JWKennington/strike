@@ -156,13 +156,13 @@ class RankingStatPDF(object):
         #
 
         self.noise_lr_lnpdf = rate.BinnedLnPDF(
-            rate.NDBins((rate.ATanBins(0.0, 110.0, 6000),))
+            rate.NDBins((rate.atan_bins(0.0, 110.0, 6000),))
         )
         self.signal_lr_lnpdf = rate.BinnedLnPDF(
-            rate.NDBins((rate.ATanBins(0.0, 110.0, 6000),))
+            rate.NDBins((rate.atan_bins(0.0, 110.0, 6000),))
         )
         self.zero_lag_lr_lnpdf = rate.BinnedLnPDF(
-            rate.NDBins((rate.ATanBins(0.0, 110.0, 6000),))
+            rate.NDBins((rate.atan_bins(0.0, 110.0, 6000),))
         )
 
         #

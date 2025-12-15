@@ -8,7 +8,7 @@ and provides a framework for comparing with lal's implementation if available.
 import pytest
 import numpy as np
 
-from strike.stats.rate import BinnedArray, NDBins, LinearBins
+from strike.stats.rate import BinnedArray, NDBins, linear_bins
 from lal.rate import BinnedArray as LALBinnedArray
 from lal.rate import NDBins as LALNDBins
 from lal.rate import LinearBins as LALLinearBins
@@ -20,21 +20,21 @@ class TestBinnedArrayComparison:
     def test_local_binned_array_creation(self):
         """Test creating a BinnedArray with the local implementation"""
         # Create 1D binned array
-        bins_1d = NDBins((LinearBins(0, 10, 5),))
+        bins_1d = NDBins((linear_bins(0, 10, 5),))
         ba_1d = BinnedArray(bins_1d)
 
         assert ba_1d.array.shape == (5,)
         assert len(ba_1d) == 5
 
         # Create 2D binned array
-        bins_2d = NDBins((LinearBins(-0.5, 1.5, 2), LinearBins(-0.5, 1.5, 2)))
+        bins_2d = NDBins((linear_bins(-0.5, 1.5, 2), linear_bins(-0.5, 1.5, 2)))
         ba_2d = BinnedArray(bins_2d)
 
         assert ba_2d.array.shape == (2, 2)
 
     def test_local_binned_array_indexing(self):
         """Test indexing and value assignment in local BinnedArray"""
-        bins = NDBins((LinearBins(0, 10, 5),))
+        bins = NDBins((linear_bins(0, 10, 5),))
         ba = BinnedArray(bins)
 
         # Test assignment - both 0 and 0.5 go to the same bin
@@ -48,7 +48,7 @@ class TestBinnedArrayComparison:
 
     def test_local_binned_array_operations(self):
         """Test arithmetic operations on local BinnedArray"""
-        bins = NDBins((LinearBins(0, 10, 5),))
+        bins = NDBins((linear_bins(0, 10, 5),))
         ba1 = BinnedArray(bins)
         ba2 = BinnedArray(bins)
 
@@ -66,7 +66,7 @@ class TestBinnedArrayComparison:
 
     def test_local_binned_array_methods(self):
         """Test various methods of local BinnedArray"""
-        bins = NDBins((LinearBins(-0.5, 1.5, 2), LinearBins(-0.5, 1.5, 2)))
+        bins = NDBins((linear_bins(-0.5, 1.5, 2), linear_bins(-0.5, 1.5, 2)))
         ba = BinnedArray(bins)
 
         # Set values
@@ -87,7 +87,7 @@ class TestBinnedArrayComparison:
 
     def test_binned_array_with_existing_array(self):
         """Test creating BinnedArray with existing numpy array"""
-        bins = NDBins((LinearBins(0, 10, 5),))
+        bins = NDBins((linear_bins(0, 10, 5),))
         existing_array = np.array([1, 2, 3, 4, 5], dtype=float)
 
         ba = BinnedArray(bins, array=existing_array)
@@ -103,7 +103,7 @@ class TestBinnedArrayComparison:
         Compare LAL and local BinnedArray implementations.
         """
         # Create identical binnings for both implementations
-        local_bins = NDBins((LinearBins(0, 10, 5),))
+        local_bins = NDBins((linear_bins(0, 10, 5),))
         lal_bins = LALNDBins((LALLinearBins(0, 10, 5),))
 
         # Create both implementations
@@ -140,7 +140,7 @@ class TestBinnedArrayComparison:
     def test_lal_vs_local_2d_binned_array(self):
         """Compare LAL and local BinnedArray implementations for 2D arrays"""
         # Create identical 2D binnings
-        local_bins = NDBins((LinearBins(-0.5, 1.5, 2), LinearBins(-0.5, 1.5, 2)))
+        local_bins = NDBins((linear_bins(-0.5, 1.5, 2), linear_bins(-0.5, 1.5, 2)))
         lal_bins = LALNDBins((LALLinearBins(-0.5, 1.5, 2), LALLinearBins(-0.5, 1.5, 2)))
 
         # Create both implementations
@@ -169,7 +169,7 @@ class TestBinnedArrayComparison:
     def test_lal_vs_local_edge_cases(self):
         """Test edge cases in both implementations"""
         # Test with very small bins
-        local_bins = NDBins((LinearBins(0, 1, 100),))
+        local_bins = NDBins((linear_bins(0, 1, 100),))
         lal_bins = LALNDBins((LALLinearBins(0, 1, 100),))
 
         local_ba = BinnedArray(local_bins)
@@ -188,7 +188,7 @@ class TestBinnedArrayComparison:
 
     def test_binned_array_copy(self):
         """Test copying BinnedArray"""
-        bins = NDBins((LinearBins(0, 10, 5),))
+        bins = NDBins((linear_bins(0, 10, 5),))
         ba1 = BinnedArray(bins)
         ba1[2.5,] = 10.0
 

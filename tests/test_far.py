@@ -133,10 +133,10 @@ class TestBinnedLogLikelihoodRatioRates:
     def test_empty_samples(self):
         """Test with empty samples"""
         signal_lr_lnpdf = rate.BinnedLnPDF(
-            rate.NDBins((rate.ATanBins(0.0, 110.0, 6000),))
+            rate.NDBins((rate.atan_bins(0.0, 110.0, 6000),))
         )
         noise_lr_lnpdf = rate.BinnedLnPDF(
-            rate.NDBins((rate.ATanBins(0.0, 110.0, 6000),))
+            rate.NDBins((rate.atan_bins(0.0, 110.0, 6000),))
         )
         samples = []  # Empty sample list
 
@@ -2269,7 +2269,6 @@ class TestFAPFAR:
 
         # Ensure there are some non-zero zero-lag counts
         pdf.zero_lag_lr_lnpdf.array[100:200] = 1.0
-        # import pdb;pdb.set_trace()
 
         fapfar = FAPFAR(pdf)
 
